@@ -1,0 +1,53 @@
+---
+name: secret-check
+description: >-
+  Check a text or files for secrets (private keys, tokens, API keys, passwords, PINs, credentials
+  in URLs) and, optionally, IPv4 addresses before they leave this machine: a commit, a PR body or
+  comment, a ticket comment, a message to another agent. Reports the rule and line, never the
+  secret. Use whenever text is about to be published or shared and may hold a secret, or when the
+  user asks to check for secrets, e.g. "revisa que no haya secretos", "check this for tokens",
+  "¿se cuela alguna clave?". Fails with SECRET.
+allowed-tools: Bash(skills/secret-check/scripts/secret-check.sh *)
+---
+
+# secret-check
+
+> Use this skill to check text before it is published. It never prints a secret, and it is a safety net, not a guarantee.
+
+Scans stdin, or the files given, line by line with a fixed set of rules, and prints the rule and the line number of each finding. All the work is done by `scripts/secret-check.sh` (in this skill's folder). It reads nothing else and writes nothing.
+
+| Rule | Finds |
+|---|---|
+| `private-key` | `-----BEGIN … PRIVATE KEY-----` |
+| `aws-key` | AWS access key ids (`AKIA…`, `ASIA…`) |
+| `github-token` | `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` tokens and `github_pat_` |
+| `slack-token` | `xoxb-`, `xoxp-` and other Slack tokens |
+| `google-api-key` | `AIza…` keys |
+| `llm-api-key` | `sk-…`, `sk-ant-…`, `sk-proj-…` keys |
+| `jwt` | JSON web tokens (`eyJ….eyJ….…`) |
+| `bearer-token` | `Bearer <token>` |
+| `url-credentials` | `scheme://user:password@host` |
+| `assignment` | `password=`, `secret:`, `token=`, `api_key:`, `pin=` and similar, with a value of 4 or more characters |
+| `ipv4` | IPv4 addresses, only with `--ipv4` (for text that people outside this network read) |
+
+## Procedure
+
+1. Pass the text on stdin or as files, from the repo root:
+   ```bash
+   printf '%s\n' "<text>" | skills/secret-check/scripts/secret-check.sh [--ipv4]
+   skills/secret-check/scripts/secret-check.sh [--ipv4] <file>...
+   ```
+   Use `--ipv4` when the text goes to people outside this network: a public repo, a shared bus, a ticket.
+2. Read the first word of each stdout line:
+
+| Output | Exit | What to do |
+|---|---|---|
+| `CLEAN` | 0 | No rule matched. Go on. It is no proof that the text is safe: still read what you publish. |
+| `SECRET <rule> <line>` | 10 | One line per finding; `<line>` counts from 1 over all the input. Do not publish. Remove or replace the value on that line (for example `<token>`, or "the box" instead of its IP), and check again. If it is a false positive (a word like `pin: required` in prose), reword the line rather than skip the check. |
+| error on stderr | 2 | Invalid option or a file that does not exist. Show the message. |
+
+## Rules
+
+- Never print, quote or log the value a finding points to, not even to explain it: name the rule and the line.
+- Never publish text with a `SECRET` finding, and never work around the check (splitting the value, encoding it, or skipping the check).
+- A `CLEAN` result does not make a text safe: the rules catch common shapes only.
