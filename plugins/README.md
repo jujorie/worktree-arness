@@ -140,4 +140,4 @@ OpenCode's `skills/*/scripts/*.sh` rule runs every script of a plugin skill with
 
 - Install, update and remove plugins only with `plugin-manage`, never by hand: it validates the plugin, shows everything it will grant and run, and keeps links, state and rules in sync.
 - Do not edit the clones or the state files here; make changes in the plugin's own repo and update.
-- A plugin's `install` command runs code from that repo on your machine. Install plugins you trust, from `https://`, `ssh://` or `git@` URLs (plain `http://` is refused), pinned to a tag.
+- A plugin's `install` command runs code from that repo on your machine. Install plugins you trust, from `https://`, `ssh://` or `git@` URLs (plain `http://` is refused), pinned to a tag. A plugin you are writing can be installed from its local repo with a `file://` URL (for example one made with `repo-create --local` in `source/`). Pass the branch as `--ref`, and run `update` after each commit you want to try.
