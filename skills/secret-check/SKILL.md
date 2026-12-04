@@ -32,17 +32,13 @@ Scans stdin, or the files given, line by line with a fixed set of rules (as byte
 
 ## Procedure
 
-1. Check the exact text that will be published, from the repo root. Best: write it to a file and pass that same file, the one you then publish (`gh pr create --body-file <file>`, a comment file):
+1. Check the exact text that will be published, from the repo root. Write it to a file with the file-writing tool, pass that file, and publish that same file (`gh pr create --body-file <file>`, a comment file):
    ```bash
    skills/secret-check/scripts/secret-check.sh [--ipv4] <file>...        # also <(cmd); -- before a name that starts with -
    ```
-   Text that is not in a file goes on stdin through a heredoc with a **quoted** delimiter, so the shell expands nothing in it:
-   ```bash
-   skills/secret-check/scripts/secret-check.sh [--ipv4] <<'EOF'
-   <text>
-   EOF
-   ```
-   Never put the text inside double quotes on the command line (`printf '%s' "<text>" | …`, `echo "<text>" | …`). The shell would run each `` `…` `` and `$(…)` and expand each `$VAR` of a Markdown text, so the script would check something else than what is published, and text written by others would run on this machine.
+   Always use a file for text you did not write yourself (a comment, a quoted message, a log).
+   - **Heredoc:** only for your own short text. Give it a delimiter that cannot appear in the text, check first that no line of the text is that delimiter, and quote the delimiter so the shell expands nothing (`<<'SECRET_CHECK_END_7f3a'`). A line equal to the delimiter would end the heredoc early, and what follows would run as commands.
+   - **Never double quotes:** never put the text in double quotes on the command line (`printf '%s' "<text>" | …`, `echo "<text>" | …`). The shell would run each `` `…` `` and `$(…)` and expand each `$VAR` of a Markdown text, so the script would check something else than what is published, and text written by others would run on this machine.
    Use `--ipv4` when the text goes to people outside this network: a public repo, a shared bus, a ticket.
 2. Read the first word of each stdout line:
 

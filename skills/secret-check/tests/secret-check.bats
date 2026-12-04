@@ -159,6 +159,26 @@ assignment|{\\\"$PW\\\": \\\"$VAL\\\"}"
   [ "$output" = CLEAN ]
 }
 
+@test "the skips look at the key and the whole value, not inside the value" {
+  local text
+  for text in "$PW=Summer_min=2024" "tok""en=abc-env:x" "secr""et=a_name+b" "$PW=xxxxy1" "$PW: true1"; do
+    check "$text"
+    [ "$status" -eq 10 ] || { echo "skipped: $text ($output)"; false; }
+    [ "$output" = "SECRET assignment 1" ] || { echo "$text gave: $output"; false; }
+  done
+}
+
+@test "each pair of a connection or query string is checked on its own" {
+  local text
+  for text in "Server=db;Database=app;User Id=sa;$PW=$VAL;Encrypt=True;" "jdbc:postgresql://db/app?user=bob&$PW=$VAL&ssl=true" \
+              "https://api.example.com/v1?access_tok""en=abcd1234efgh&debug=true" "$PW=$VAL,user_name=bob" \
+              "secret_name=db,$PW=$VAL" "tok""en_type=bearer;tok""en=abcd1234" "secret_ref=x&secr""et=abcd1234"; do
+    check "$text"
+    [ "$status" -eq 10 ] || { echo "missed: $text ($output)"; false; }
+    [ "$output" = "SECRET assignment 1" ] || { echo "$text gave: $output"; false; }
+  done
+}
+
 @test "a line is reported when any of its matches is a secret" {
   check "tok""en_type: bearer, tok""en: abcd1234"
   [ "$status" -eq 10 ]
