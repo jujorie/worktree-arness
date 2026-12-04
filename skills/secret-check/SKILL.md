@@ -27,23 +27,29 @@ Scans stdin, or the files given, line by line with a fixed set of rules (as byte
 | `jwt` | JSON web tokens (`eyJ….eyJ….…`) |
 | `bearer-token` | `Bearer <token>` |
 | `url-credentials` | `scheme://user:password@host`, also with no user (`redis://:password@host`) |
-| `assignment` | A key word, an operator and a value of 4 or more characters, with or without quotes (also escaped, `\"`). Operators: `:`, `=`, `?=`, `+=`, and `:=`/`=>` only before a quoted value (`token := lexer.Next()` is code). The words: `password`, `passwd`, `secret`, `token`, `api_key`/`apikey`, `access_key`, also glued to a prefix (`DB_PASSWORD`, `PGPASSWORD`, `clientSecret`, `authToken`) or with the suffixes `_key`, `_base`, `_value`, `_hash`, `_salt`, `_access`, `_private` (`SECRET_KEY`, `SECRET_KEY_BASE`); `pin`, only as a word or after `_`/`-` (`SIM_PIN`); `pwd`, except for a path (`PWD=/home/me`). A value that starts with `<` or `$` is a placeholder or a variable (`<token>`, `$API_KEY`, `${DB_PASSWORD}`), not a secret |
+| `assignment` | A key word, an operator and a value of 4 or more characters, with or without quotes (also escaped, `\"`). Operators: `:`, `=`, `?=`, `+=`, and `:=`/`=>` only before a quoted value (`token := lexer.Next()` is code). The words: `password`, `passwd`, `passphrase`, `secret`, `token`, `api_key`/`apikey`, `access_key`, also glued to a prefix (`DB_PASSWORD`, `PGPASSWORD`, `clientSecret`, `authToken`); `pin` and `pass`, only as a word or after `_`/`-` (`SIM_PIN`, `DB_PASS`), so `spin` and `bypass` stay clean; `pwd`, except for a path (`PWD=/home/me`). Any suffix is allowed (`SECRET_KEY_BASE`, `DB_PASSWORD_PROD`, `API_TOKEN_DEV`), except one that names metadata: `_type`, `_count`, `_limit`, `_name`, `_ref`, `_header`, `_policy`, `_url`, `_file`, `_path`, `_expiry`, `_ttl`, `_timeout`, `_length`, `_size`, `_prefix`, `_format`, `_mode`, `_scope`, `_endpoint`, `_enabled`, `_required`, `_rotation`, `_version`, `_kind`, `_label`, `_field`, `_param`, `_algorithm`, `_hint`, `_min`, `_max`, `_env`, `_location`, `_provider`, `_source` (the full list is `ASSIGNMENT_SKIP_KEY` in the script). Not a secret: a value that starts with `<` or `$` (a placeholder or a variable: `<token>`, `$API_KEY`, `${DB_PASSWORD}`), or one that is only `true`, `false`, `null`, `none`, `yes`, `required`, `optional`, `enabled`, `disabled`, `redacted`, `hidden`, `masked`, `changeme`, `xxxx`, `****` or `....` |
 | `ipv4` | IPv4 addresses, also at the end of a sentence, only with `--ipv4` (for text that people outside this network read). A version with four parts (`1.2.3.4`) looks the same and is flagged; one with five (`1.2.3.4.5`) is not |
 
 ## Procedure
 
-1. Pass the text on stdin or as files, from the repo root:
+1. Check the exact text that will be published, from the repo root. Best: write it to a file and pass that same file, the one you then publish (`gh pr create --body-file <file>`, a comment file):
    ```bash
-   printf '%s\n' "<text>" | skills/secret-check/scripts/secret-check.sh [--ipv4]
-   skills/secret-check/scripts/secret-check.sh [--ipv4] <file>...      # also <(cmd); -- before a name that starts with -
+   skills/secret-check/scripts/secret-check.sh [--ipv4] <file>...        # also <(cmd); -- before a name that starts with -
    ```
+   Text that is not in a file goes on stdin through a heredoc with a **quoted** delimiter, so the shell expands nothing in it:
+   ```bash
+   skills/secret-check/scripts/secret-check.sh [--ipv4] <<'EOF'
+   <text>
+   EOF
+   ```
+   Never put the text inside double quotes on the command line (`printf '%s' "<text>" | …`, `echo "<text>" | …`). The shell would run each `` `…` `` and `$(…)` and expand each `$VAR` of a Markdown text, so the script would check something else than what is published, and text written by others would run on this machine.
    Use `--ipv4` when the text goes to people outside this network: a public repo, a shared bus, a ticket.
 2. Read the first word of each stdout line:
 
 | Output | Exit | What to do |
 |---|---|---|
 | `CLEAN` | 0 | No rule matched. Go on. It is no proof that the text is safe: still read what you publish. |
-| `SECRET <rule> <line>` | 10 | One line per finding; `<line>` counts from 1 over all the input. Do not publish. Remove or replace the value on that line (for example `<token>`, or "the box" instead of its IP), and check again. If it is a false positive (a word like `pin: required` in prose), reword the line rather than skip the check. |
+| `SECRET <rule> <line>` | 10 | One line per finding; `<line>` counts from 1 over all the input. Do not publish. Remove or replace the value on that line (for example `<token>`, or "the box" instead of its IP), and check again. If it is a false positive (prose like `token: rotate it monthly`), reword the line rather than skip the check. |
 | error on stderr | 2 | Invalid option, or an argument that does not exist or is a folder. Show the message. |
 | error on stderr | 3 | The input could not be read (a file without read permission, a folder on stdin, a read error). Nothing was checked: do not publish, show the message. |
 
@@ -51,4 +57,7 @@ Scans stdin, or the files given, line by line with a fixed set of rules (as byte
 
 - Never print, quote or log the value a finding points to, not even to explain it: name the rule and the line.
 - Never publish text with a `SECRET` finding, and never work around the check (splitting the value, encoding it, or skipping the check).
-- A `CLEAN` result does not make a text safe: the rules catch common shapes only. Known gaps, kept on purpose to avoid flagging ordinary code: an unquoted value after `:=` or `=>` (`password := x`), and a value that starts with `$` even inside single quotes (`password='$x...'`).
+- Text that documents the rules themselves (this file, the script) shows the shapes it looks for, so checking it gives `SECRET`: that is expected, not a leak.
+- A `CLEAN` result does not make a text safe: the rules catch common shapes only. Known gaps:
+  - kept on purpose, to avoid flagging ordinary code and config: an unquoted value after `:=` or `=>` (`password := x`); a value that starts with `$` even inside single quotes (`password='$x...'`); a key with one of the metadata suffixes above;
+  - shapes no rule looks for: a value on the line after its key (a YAML block, `password: |`), `Authorization: Basic <base64>`, and provider tokens not in the table.

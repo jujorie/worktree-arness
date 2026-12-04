@@ -75,6 +75,14 @@ assignment|${PW}_HASH=abcd1234
 assignment|secr""et_salt: abcd1234
 assignment|SECR""ET_ACCESS=abcd1234
 assignment|secr""et-private: abcd1234
+assignment|DB_${PW}_PROD=$VAL
+assignment|DB_${PW}_1=$VAL
+assignment|API_TOK""EN_DEV=abcd1234
+assignment|GITHUB_TOK""EN_RO=abcd1234
+assignment|VAULT_SECR""ET_ID=abcd1234
+assignment|DB_PA""SS=$VAL
+assignment|SMTP_PA""SS: abcd1234
+assignment|pass""phrase: correct horse
 assignment|{\\\"$PW\\\": \\\"$VAL\\\"}"
   while IFS='|' read -r rule text; do
     check "$text"
@@ -126,6 +134,35 @@ assignment|{\\\"$PW\\\": \\\"$VAL\\\"}"
     check "$text"
     [ "$output" = CLEAN ] || { echo "flagged: $text ($output)"; false; }
   done
+}
+
+@test "a key whose suffix names metadata is not a secret" {
+  local sfx
+  for sfx in type count limit name ref header policy url uri file path dir expiry expires ttl timeout \
+             length size prefix format mode scope endpoint enabled required rotation version kind label \
+             field param algorithm hint min max env location provider source; do
+    check "tok""en_$sfx: abcd1234"
+    [ "$output" = CLEAN ] || { echo "flagged token_$sfx ($output)"; false; }
+  done
+}
+
+@test "a value that is a plain word, not a secret, is skipped, and bypass is not pass" {
+  local v
+  for v in true false null none yes required optional enabled disabled REDACTED hidden masked changeme \
+           xxxx '****' '....'; do
+    check "$PW: $v"
+    [ "$output" = CLEAN ] || { echo "flagged value $v ($output)"; false; }
+    check "$PW: \"$v\","
+    [ "$output" = CLEAN ] || { echo "flagged quoted value $v ($output)"; false; }
+  done
+  check "bypa""ss=1234 and pa""ss: true"
+  [ "$output" = CLEAN ]
+}
+
+@test "a line is reported when any of its matches is a secret" {
+  check "tok""en_type: bearer, tok""en: abcd1234"
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET assignment 1" ]
 }
 
 @test "a placeholder or a variable is not a secret, so the advice to write <token> works" {

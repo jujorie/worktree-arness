@@ -22,11 +22,12 @@ die() { echo "error: $*" >&2; exit "$EXIT_USAGE"; }
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
 # One rule per line: <name> <i|-> <extended regex>. "i" makes the match case-insensitive.
-# assignment: a key word, maybe with a known suffix (SECRET_KEY, SECRET_KEY_BASE, TOKEN_HASH), then
-# an operator (: = ?= +=, or := => before a quoted value, so `token := lexer.Next()` and
+# assignment: a key word, maybe with suffixes (SECRET_KEY_BASE, DB_PASSWORD_PROD, API_TOKEN_DEV),
+# then an operator (: = ?= +=, or := => before a quoted value, so `token := lexer.Next()` and
 # `token => token.id` are code) and a value of 4+ characters; quotes, also escaped (\"), may wrap
 # the key and the value. A value that starts with "<" or "$" is a placeholder or a variable
-# (<token>, $API_KEY, ${DB_PASSWORD}), not a secret. The long key words match glued to any prefix (DB_PASSWORD, PGPASSWORD,
+# (<token>, $API_KEY, ${DB_PASSWORD}), not a secret. Each match then goes through
+# ASSIGNMENT_SKIP_KEY and ASSIGNMENT_SKIP_VALUE below. The long key words match glued to any prefix (DB_PASSWORD, PGPASSWORD,
 # clientSecret, authToken). "pin" needs a word start or a "_"/"-" prefix (SIM_PIN), because glued
 # it ends common words (spin, topin). "pwd" with a value that starts with "/" or "~" is a path
 # (PWD=/home/me, OLDPWD=/tmp), not a password.
@@ -39,7 +40,14 @@ llm-api-key - (^|[^A-Za-z0-9])sk-(ant-|proj-)?[A-Za-z0-9_-]{20,}
 jwt - eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}
 bearer-token i (^|[^a-z])bearer[[:space:]]+[A-Za-z0-9._~+/-]{16,}
 url-credentials i [a-z][a-z0-9+.-]*://[^/:@[:space:]]*:[^/@[:space:]]+@
-assignment i ((password|passwd|secret|token|api[_-]?key|access[_-]?key|(^|[^a-z0-9])([a-z0-9]+[_-])*pin)([_-](key|base|value|hash|salt|access|private))*(\\?["'\'']?[[:space:]]*([?+]?=|:)[[:space:]]*\\?["'\'']?|\\?["'\'']?[[:space:]]*(:=|=>)[[:space:]]*\\?["'\''])[^[:space:]"'\''=><$][^[:space:]"'\'']{3,}|pwd(\\?["'\'']?[[:space:]]*([?+]?=|:)[[:space:]]*\\?["'\'']?|\\?["'\'']?[[:space:]]*(:=|=>)[[:space:]]*\\?["'\''])[^/~[:space:]"'\''=><$][^[:space:]"'\'']{3,})'
+assignment i ((password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|(^|[^a-z0-9])([a-z0-9]+[_-])*(pin|pass))([_-][a-z0-9]+)*(\\?["'\'']?[[:space:]]*([?+]?=|:)[[:space:]]*\\?["'\'']?|\\?["'\'']?[[:space:]]*(:=|=>)[[:space:]]*\\?["'\''])[^[:space:]"'\''=><$][^[:space:]"'\'']{3,}|pwd(\\?["'\'']?[[:space:]]*([?+]?=|:)[[:space:]]*\\?["'\'']?|\\?["'\'']?[[:space:]]*(:=|=>)[[:space:]]*\\?["'\''])[^/~[:space:]"'\''=><$][^[:space:]"'\'']{3,})'
+
+# A match of assignment is not a secret when the key ends in a suffix that names metadata
+# (token_type, secret_name, password_policy, api_key_header; not _id: a Vault secret_id is a
+# credential), or when its whole value is a word
+# that is not a secret (true, required, redacted, ****). Both are checked on the lowercase match.
+ASSIGNMENT_SKIP_KEY='[_-](type|types|count|limit|name|names|ref|refs|header|policy|url|uri|file|path|dir|expiry|expires|expiration|ttl|timeout|length|len|size|prefix|suffix|format|mode|scope|scopes|endpoint|enabled|disabled|required|rotation|version|kind|label|field|param|algorithm|alg|hint|min|max|env|location|provider|source)(\\?["'\'']|[[:space:]]|[:=?+])'
+ASSIGNMENT_SKIP_VALUE='[:=>][[:space:]]*\\?["'\'']?(true|false|null|none|nil|yes|no|on|off|required|optional|enabled|disabled|redacted|hidden|masked|changeme|x+|\*+|\.+)\\?["'\'']?[,;]?$'
 
 # The last octet may be followed by a full stop that ends a sentence, not by one that starts a fifth part.
 IPV4_RULE='ipv4 - (^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}([^0-9.]|\.([^0-9]|$)|$)'
@@ -56,12 +64,22 @@ check_rule() {
   # -a: an input with a NUL byte or invalid UTF-8 is still read as text, or grep would print
   # nothing (GNU) or "Binary file ... matches" (BSD). LC_ALL=C: the same ranges and -i in every
   # locale. Exit 1 is no match; 2 is a read error.
+  # assignment: every match of a line (-o), so a line is reported if any of its matches survives
+  # the skips.
+  if [ "$name" = assignment ]; then opts+=(-o); fi
   hits="$(LC_ALL=C grep "${opts[@]}" -e "$re" "$file")" || rc=$?
   if [ "$rc" -gt 1 ]; then
     echo "error: grep failed ($rc) on the input" >&2
     exit "$EXIT_ERROR"
   fi
   [ -n "$hits" ] || return 0
+  if [ "$name" = assignment ]; then
+    hits="$(SKIP_KEY="$ASSIGNMENT_SKIP_KEY" SKIP_VALUE="$ASSIGNMENT_SKIP_VALUE" LC_ALL=C awk '
+      { n = $0; sub(/:.*/, "", n); m = tolower(substr($0, length(n) + 2)) }
+      m ~ ENVIRON["SKIP_KEY"] || m ~ ENVIRON["SKIP_VALUE"] { next }
+      !seen[n]++ { print n }' <<<"$hits")"
+    [ -n "$hits" ] || return 0
+  fi
   while IFS= read -r n; do
     printf 'SECRET %s %s\n' "$name" "${n%%:*}"
   done <<<"$hits"
