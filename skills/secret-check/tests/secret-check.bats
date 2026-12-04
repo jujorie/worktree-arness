@@ -1,9 +1,17 @@
 #!/usr/bin/env bats
 # Unit tests for skills/secret-check/scripts/secret-check.sh.
-# The fake secrets are built at run time so this file holds none that a scanner would flag.
+# Every fake secret is built at run time (split words, repeated characters), so this file holds
+# none: scanning it with secret-check gives CLEAN (last test).
 
 SKILL_DIR="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
 SCRIPT="$SKILL_DIR/scripts/secret-check.sh"
+
+# Split so that no line of this file is a secret by itself.
+PW="pass""word"
+VAL="hunter""22"
+SECRET_KV="$PW=$VAL"
+IP="192.168.1"".20"
+IP_END="10.0.0"".1"
 
 setup() { TMP="$(mktemp -d)"; }
 teardown() { rm -rf "$TMP"; }
@@ -25,7 +33,7 @@ rep() { printf "%${2}s" "" | tr ' ' "$1"; }
 
 @test "each rule finds its secret" {
   local cases
-  cases="private-key|-----BEGIN RSA PRIVATE KEY-----
+  cases="private-key|-----BEGIN RSA PRIVATE ""KEY-----
 aws-key|key AKIA$(rep A 16) here
 github-token|ghp_$(rep a 36)
 github-token|github_pat_$(rep b 22)
@@ -34,10 +42,10 @@ google-api-key|AIza$(rep c 35)
 llm-api-key|sk-ant-$(rep d 24)
 jwt|eyJ$(rep e 10).eyJ$(rep f 10).$(rep g 10)
 bearer-token|Authorization: Bearer $(rep h 20)
-url-credentials|https://user:pass@example.com/repo
-assignment|password=hunter22
-assignment|API_KEY: abcd1234
-assignment|pin = 1234"
+url-credentials|$(printf '%s:%s%s:%s@%s' https // user pass example.com/repo)
+assignment|$SECRET_KV
+assignment|API_""KEY: abcd1234
+assignment|pi""n = 1234"
   while IFS='|' read -r rule text; do
     check "$text"
     [ "$status" -eq 10 ] || { echo "missed $rule: $text"; false; }
@@ -45,20 +53,41 @@ assignment|pin = 1234"
   done <<<"$cases"
 }
 
+@test "assignment finds prefixed variables and quoted keys" {
+  local text
+  for text in "DB_$PW=$VAL" "export GITHUB_TOK""EN=abcd1234" "AWS_SECRET_ACCESS_""KEY=abcd1234" \
+              "{\"$PW\": \"$VAL\"}" "{'api_""key':'abcd1234'}" "CLIENT-SECR""ET: abcd1234"; do
+    check "$text"
+    [ "$status" -eq 10 ] || { echo "missed: $text"; false; }
+    [ "$output" = "SECRET assignment 1" ] || { echo "$text gave: $output"; false; }
+  done
+}
+
+@test "a word that only ends like a key is not an assignment" {
+  check "spin = 1234 and topin=5678"
+  [ "$output" = CLEAN ]
+}
+
 @test "the secret itself is never printed" {
-  check "password=hunter22"
-  [[ "$output" != *hunter22* ]] || false
+  check "$SECRET_KV"
+  [[ "$output" != *"$VAL"* ]] || false
 }
 
 @test "the line number counts over the whole input" {
-  check "$(printf 'one\ntwo\npassword=hunter22')"
+  check "$(printf 'one\ntwo\n%s' "$SECRET_KV")"
   [ "$output" = "SECRET assignment 3" ]
 }
 
 @test "IPv4 is flagged only with --ipv4" {
-  check "box at 192.168.1.20 today"
+  check "box at $IP today"
   [ "$output" = CLEAN ]
-  check "box at 192.168.1.20 today" --ipv4
+  check "box at $IP today" --ipv4
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET ipv4 1" ]
+}
+
+@test "an IPv4 at the end of a sentence is flagged" {
+  check "the server is $IP_END." --ipv4
   [ "$status" -eq 10 ]
   [ "$output" = "SECRET ipv4 1" ]
 }
@@ -70,10 +99,25 @@ assignment|pin = 1234"
 
 @test "files are read in place of stdin" {
   printf 'clean\n' > "$TMP/a"
-  printf 'token: abcdef12\n' > "$TMP/b"
+  printf 'tok%s: abcdef12\n' en > "$TMP/b"
   run "$SCRIPT" "$TMP/a" "$TMP/b"
   [ "$status" -eq 10 ]
   [ "$output" = "SECRET assignment 2" ]
+}
+
+@test "a file with no final newline does not join the next one" {
+  printf 'end' > "$TMP/a"
+  printf '%s\n' "$SECRET_KV" > "$TMP/b"
+  run "$SCRIPT" "$TMP/a" "$TMP/b"
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET assignment 2" ]
+}
+
+@test "input with bytes that are not UTF-8 is still scanned as text" {
+  printf 'caf\351 %s\n\000 tail\n' "$SECRET_KV" > "$TMP/bin"
+  LC_ALL=en_US.UTF-8 run "$SCRIPT" "$TMP/bin"
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET assignment 1" ]
 }
 
 @test "a missing file or an unknown option is a usage error" {
@@ -86,8 +130,13 @@ assignment|pin = 1234"
 @test "big input does not break the pipe" {
   local i
   for i in $(seq 1 5000); do printf 'line %s of plain text to pass the pipe buffer\n' "$i"; done > "$TMP/big"
-  printf 'password=hunter22\n' >> "$TMP/big"
+  printf '%s\n' "$SECRET_KV" >> "$TMP/big"
   run "$SCRIPT" "$TMP/big"
   [ "$status" -eq 10 ]
   [ "$output" = "SECRET assignment 5001" ]
+}
+
+@test "this test file holds no secret of its own" {
+  run "$SCRIPT" --ipv4 "$BATS_TEST_FILENAME"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
 }

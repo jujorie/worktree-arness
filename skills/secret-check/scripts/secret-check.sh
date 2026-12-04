@@ -10,10 +10,10 @@
 #   SECRET <rule> <line>      one line per finding, <line> counts from 1 over all the input (exit 10)
 # Rules: private-key, aws-key, github-token, slack-token, google-api-key, llm-api-key, jwt,
 #   bearer-token, url-credentials, assignment (password=, token: ..., pin=1234), ipv4.
-# Exit codes: 0 clean, 2 invalid usage, 10 secret found.
+# Exit codes: 0 clean, 2 invalid usage, 3 the input could not be read, 10 secret found.
 set -euo pipefail
 
-EXIT_USAGE=2 EXIT_SECRET=10
+EXIT_USAGE=2 EXIT_ERROR=3 EXIT_SECRET=10
 
 die() { echo "error: $*" >&2; exit "$EXIT_USAGE"; }
 
@@ -29,21 +29,26 @@ llm-api-key - (^|[^A-Za-z0-9])sk-(ant-|proj-)?[A-Za-z0-9_-]{20,}
 jwt - eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}
 bearer-token i (^|[^a-z])bearer[[:space:]]+[A-Za-z0-9._~+/-]{16,}
 url-credentials i [a-z][a-z0-9+.-]*://[^/:@[:space:]]+:[^/@[:space:]]+@
-assignment i (^|[^a-z0-9_])(password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|pin)[[:space:]]*[:=][[:space:]]*["'\'']?[^[:space:]"'\'']{4,}'
+assignment i (^|[^a-z0-9])([a-z0-9]+[_-])*(password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|pin)["'\'']?[[:space:]]*[:=][[:space:]]*["'\'']?[^[:space:]"'\'']{4,}'
 
-IPV4_RULE='ipv4 - (^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}([^0-9.]|$)'
+# The last octet may be followed by a full stop that ends a sentence, not by one that starts a fifth part.
+IPV4_RULE='ipv4 - (^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}([^0-9.]|\.([^0-9]|$)|$)'
 
 # Print "SECRET <rule> <line>" for each line of $2 (a file) that matches the rule $1.
 check_rule() {
-  local rule="$1" file="$2" name flag re hits n
+  local rule="$1" file="$2" name flag re hits n rc=0
+  local -a opts=(-n -a -E)
   name="${rule%% *}"
   rule="${rule#* }"
   flag="${rule%% *}"
   re="${rule#* }"
-  if [ "$flag" = i ]; then
-    hits="$(grep -n -i -E -e "$re" "$file" || true)"
-  else
-    hits="$(grep -n -E -e "$re" "$file" || true)"
+  if [ "$flag" = i ]; then opts+=(-i); fi
+  # -a: an input with a NUL byte or invalid UTF-8 is still read as text, or grep would print
+  # nothing (GNU) or "Binary file ... matches" (BSD). Exit 1 is no match; 2 is a read error.
+  hits="$(grep "${opts[@]}" -e "$re" "$file")" || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    echo "error: grep failed ($rc) on the input" >&2
+    exit "$EXIT_ERROR"
   fi
   [ -n "$hits" ] || return 0
   while IFS= read -r n; do
@@ -52,7 +57,7 @@ check_rule() {
 }
 
 main() {
-  local ipv4=0 input found="" rule f
+  local ipv4=0 input found="" rule f part
   while [ $# -gt 0 ]; do
     case "$1" in
       --ipv4) ipv4=1; shift ;;
@@ -72,15 +77,22 @@ main() {
     for f in "$@"; do
       [ -f "$f" ] || die "not a file: $f"
     done
-    cat "$@" > "$input"
+    # Each file ends in a newline, so the last line of one never joins the first of the next.
+    for f in "$@"; do
+      cat "$f"
+      if [ -n "$(tail -c 1 "$f")" ]; then echo; fi
+    done > "$input"
   fi
 
+  # check_rule runs in a subshell: its exit on a read error only leaves that subshell, so pass it on.
   while IFS= read -r rule; do
     [ -n "$rule" ] || continue
-    found="$found$(check_rule "$rule" "$input")"$'\n'
+    part="$(check_rule "$rule" "$input")" || exit "$?"
+    found="$found$part"$'\n'
   done <<<"$RULES"
   if [ "$ipv4" -eq 1 ]; then
-    found="$found$(check_rule "$IPV4_RULE" "$input")"
+    part="$(check_rule "$IPV4_RULE" "$input")" || exit "$?"
+    found="$found$part"
   fi
 
   found="$(printf '%s\n' "$found" | awk 'NF')"

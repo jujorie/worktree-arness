@@ -14,7 +14,7 @@ allowed-tools: Bash(skills/secret-check/scripts/secret-check.sh *)
 
 > Use this skill to check text before it is published. It never prints a secret, and it is a safety net, not a guarantee.
 
-Scans stdin, or the files given, line by line with a fixed set of rules, and prints the rule and the line number of each finding. All the work is done by `scripts/secret-check.sh` (in this skill's folder). It reads nothing else and writes nothing.
+Scans stdin, or the files given, line by line with a fixed set of rules (as text, even with bytes that are not UTF-8), and prints the rule and the line number of each finding. All the work is done by `scripts/secret-check.sh` (in this skill's folder). It reads nothing else and writes nothing.
 
 | Rule | Finds |
 |---|---|
@@ -27,8 +27,8 @@ Scans stdin, or the files given, line by line with a fixed set of rules, and pri
 | `jwt` | JSON web tokens (`eyJ….eyJ….…`) |
 | `bearer-token` | `Bearer <token>` |
 | `url-credentials` | `scheme://user:password@host` |
-| `assignment` | `password=`, `secret:`, `token=`, `api_key:`, `pin=` and similar, with a value of 4 or more characters |
-| `ipv4` | IPv4 addresses, only with `--ipv4` (for text that people outside this network read) |
+| `assignment` | `password=`, `secret:`, `token=`, `api_key:`, `pin=` and similar, with a value of 4 or more characters, also with a prefix (`DB_PASSWORD=`, `GITHUB_TOKEN=`) or as a quoted key (`"password": "..."`) |
+| `ipv4` | IPv4 addresses, also at the end of a sentence, only with `--ipv4` (for text that people outside this network read) |
 
 ## Procedure
 
@@ -45,6 +45,7 @@ Scans stdin, or the files given, line by line with a fixed set of rules, and pri
 | `CLEAN` | 0 | No rule matched. Go on. It is no proof that the text is safe: still read what you publish. |
 | `SECRET <rule> <line>` | 10 | One line per finding; `<line>` counts from 1 over all the input. Do not publish. Remove or replace the value on that line (for example `<token>`, or "the box" instead of its IP), and check again. If it is a false positive (a word like `pin: required` in prose), reword the line rather than skip the check. |
 | error on stderr | 2 | Invalid option or a file that does not exist. Show the message. |
+| error on stderr | 3 | The input could not be read. Nothing was checked: do not publish, show the message. |
 
 ## Rules
 
