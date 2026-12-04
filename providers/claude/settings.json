@@ -11,6 +11,7 @@
       "Skill(worktree-config)",
       "Skill(learnings-save)",
       "Skill(plugin-manage)",
+      "Skill(secret-check)",
       "Bash(skills/repo-clone/scripts/repo-clone.sh *)",
       "Bash({{$ARNESS_ROOT}}/skills/repo-clone/scripts/repo-clone.sh *)",
       "Bash(skills/repo-create/scripts/repo-create.sh plan *)",
@@ -34,7 +35,9 @@
       "Bash(skills/plugin-manage/scripts/plugin-manage.sh check *)",
       "Bash({{$ARNESS_ROOT}}/skills/plugin-manage/scripts/plugin-manage.sh check *)",
       "Bash(skills/plugin-manage/scripts/plugin-manage.sh sync)",
-      "Bash({{$ARNESS_ROOT}}/skills/plugin-manage/scripts/plugin-manage.sh sync)"
+      "Bash({{$ARNESS_ROOT}}/skills/plugin-manage/scripts/plugin-manage.sh sync)",
+      "Bash(skills/secret-check/scripts/secret-check.sh *)",
+      "Bash({{$ARNESS_ROOT}}/skills/secret-check/scripts/secret-check.sh *)"
     ]
   }
 }

@@ -17,7 +17,8 @@
       "worktree-clean": "allow",
       "worktree-config": "allow",
       "learnings-save": "allow",
-      "plugin-manage": "allow"
+      "plugin-manage": "allow",
+      "secret-check": "allow"
     }
   }
 }
