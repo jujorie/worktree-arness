@@ -19,7 +19,9 @@ die() { echo "error: $*" >&2; exit "$EXIT_USAGE"; }
 
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
-# One rule per line: <name> <i|-> <extended regex>. "i" makes the match case-insensitive.
+# One rule per line: <name> <i|-> <extended regex>. "i" makes the match case-insensitive. The second
+# assignment rule is case-sensitive on purpose: it finds camelCase keys (clientSecret, dbPassword)
+# by their capital letter, so words like "spin" stay clean.
 RULES='private-key - -----BEGIN ([A-Z]+ )*PRIVATE KEY-----
 aws-key - (^|[^A-Z0-9])(AKIA|ASIA)[A-Z0-9]{16}([^A-Z0-9]|$)
 github-token - (gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})
@@ -29,7 +31,8 @@ llm-api-key - (^|[^A-Za-z0-9])sk-(ant-|proj-)?[A-Za-z0-9_-]{20,}
 jwt - eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}
 bearer-token i (^|[^a-z])bearer[[:space:]]+[A-Za-z0-9._~+/-]{16,}
 url-credentials i [a-z][a-z0-9+.-]*://[^/:@[:space:]]+:[^/@[:space:]]+@
-assignment i (^|[^a-z0-9])([a-z0-9]+[_-])*(password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|pin)["'\'']?[[:space:]]*[:=][[:space:]]*["'\'']?[^[:space:]"'\'']{4,}'
+assignment i (^|[^a-z0-9])([a-z0-9]+[_-])*(password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|pin)["'\'']?[[:space:]]*[:=][[:space:]]*["'\'']?[^[:space:]"'\'']{4,}
+assignment - [a-z0-9](Password|Passwd|Pwd|Secret|Token|ApiKey|AccessKey|Pin)["'\'']?[[:space:]]*[:=][[:space:]]*["'\'']?[^[:space:]"'\'']{4,}'
 
 # The last octet may be followed by a full stop that ends a sentence, not by one that starts a fifth part.
 IPV4_RULE='ipv4 - (^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}([^0-9.]|\.([^0-9]|$)|$)'
@@ -76,6 +79,10 @@ main() {
   else
     for f in "$@"; do
       [ -f "$f" ] || die "not a file: $f"
+      if [ ! -r "$f" ]; then
+        echo "error: cannot read $f" >&2
+        exit "$EXIT_ERROR"
+      fi
     done
     # Each file ends in a newline, so the last line of one never joins the first of the next.
     for f in "$@"; do
@@ -95,7 +102,8 @@ main() {
     found="$found$part"
   fi
 
-  found="$(printf '%s\n' "$found" | awk 'NF')"
+  # Two rules of the same name (assignment) may find the same line: report it once.
+  found="$(printf '%s\n' "$found" | awk 'NF && !seen[$0]++')"
   if [ -z "$found" ]; then
     echo CLEAN
     return 0

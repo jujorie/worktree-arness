@@ -63,6 +63,16 @@ assignment|pi""n = 1234"
   done
 }
 
+@test "assignment finds camelCase keys, and reports a line once" {
+  local text
+  for text in "{\"clientSecr""et\": \"s3cr3tvalue\"}" "const dbPass""word = \"$VAL\"" "authTok""en: abcd1234" \
+              "refreshTok""en=abcd1234" "db_Pass""word=$VAL"; do
+    check "$text"
+    [ "$status" -eq 10 ] || { echo "missed: $text"; false; }
+    [ "$output" = "SECRET assignment 1" ] || { echo "$text gave: $output"; false; }
+  done
+}
+
 @test "a word that only ends like a key is not an assignment" {
   check "spin = 1234 and topin=5678"
   [ "$output" = CLEAN ]
@@ -118,6 +128,16 @@ assignment|pi""n = 1234"
   LC_ALL=en_US.UTF-8 run "$SCRIPT" "$TMP/bin"
   [ "$status" -eq 10 ]
   [ "$output" = "SECRET assignment 1" ]
+}
+
+@test "an unreadable file is a read error" {
+  printf '%s\n' "$SECRET_KV" > "$TMP/locked"
+  chmod 000 "$TMP/locked"
+  if [ -r "$TMP/locked" ]; then skip "running as a user who can read any file (root)"; fi
+  run "$SCRIPT" "$TMP/locked"
+  chmod 600 "$TMP/locked"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"cannot read"* ]] || false
 }
 
 @test "a missing file or an unknown option is a usage error" {
