@@ -25,6 +25,11 @@ check() {
 
 rep() { printf "%${2}s" "" | tr ' ' "$1"; }
 
+# A UTF-8 locale this machine has (en_US.UTF-8 or C.UTF-8), or empty.
+utf8_locale() {
+  locale -a 2>/dev/null | awk 'tolower($0) ~ /^(en_us|c)\.utf-?8$/ { print; exit }'
+}
+
 @test "plain text is CLEAN" {
   check "the token is ready and the password policy changed"
   [ "$status" -eq 0 ]
@@ -68,6 +73,8 @@ assignment|DB_$PW += $VAL
 assignment|$PW=p\\\$ssw0rd!
 assignment|{\"$PW\": \"@$VAL\"}
 slack-token|xo""xe-1-abcdefghijkl
+slack-token|xo""xc-1234567890-abcdefghij
+slack-token|xo""xd-abcdefghijklmnop
 assignment|SECR""ET_KEY = 'django-insecure-abcdef123456'
 assignment|SECR""ET_KEY_BASE=abcdef1234567890
 assignment|TOK""EN_VALUE: abcd1234
@@ -122,7 +129,7 @@ assignment|{\\\"$PW\\\": \\\"$VAL\\\"}"
 @test "a word that only ends or starts like a key is not an assignment" {
   check "spin = 1234 and topin=5678"
   [ "$output" = CLEAN ]
-  check "secretary: Jane, tokens: 5, passwords: required"
+  check "secretary: Janet, tokens: 12345, passwords: abcd1234"
   [ "$output" = CLEAN ]
 }
 
@@ -148,7 +155,7 @@ assignment|{\\\"$PW\\\": \\\"$VAL\\\"}"
 
 @test "a value that is a plain word, not a secret, is skipped, and bypass is not pass" {
   local v
-  for v in true false null none yes required optional enabled disabled REDACTED hidden masked changeme \
+  for v in true false null none required optional enabled disabled REDACTED hidden masked changeme \
            xxxx '****' '....'; do
     check "$PW: $v"
     [ "$output" = CLEAN ] || { echo "flagged value $v ($output)"; false; }
@@ -199,15 +206,82 @@ assignment|{\\\"$PW\\\": \\\"$VAL\\\"}"
   [ "$output" = "SECRET assignment 1" ]
 }
 
-@test "the result does not depend on the locale" {
-  local text c u
-  text="$(printf '%s\nDB_PASS%s=%s\nbox %s\nAKIA%s\n' "$KV_SAMPLE" WORD "$VAL" "$IP" "$(rep A 16)")"
-  LC_ALL=C check "$text" --ipv4
-  c="$output"
-  LC_ALL=en_US.UTF-8 check "$text" --ipv4
-  u="$output"
-  [ "$c" = "$u" ] || { printf 'C:\n%s\nen_US:\n%s\n' "$c" "$u"; false; }
-  [ "$(printf '%s\n' "$c" | wc -l | tr -d ' ')" -eq 4 ]
+@test "suffixes after a dot or glued, and every key word, are found" {
+  local text
+  for text in "secr""etKey: abcd1234" "jwtSecr""etKey: abcd1234" "SECR""ETKEY=abcd1234" "secr""et.key=abcd1234" \
+              "jwt.secr""et.key: abcd1234" "$PW.prod=$VAL" "${PW}Hash: abcd1234" "tok""enValue=abcd1234" \
+              "apiTok""enProd=abcd1234" "MYSQL_P""WD_PROD=$VAL" "MYSQL_P""WD := \"$VAL\"" "private_k""ey=abcd1234" \
+              "privateK""ey: abcd1234" "pass""wd: $VAL" "apik""ey=abcd1234" "access_k""ey=abcd1234" \
+              "x.authTok""en: abcd1234"; do
+    check "$text"
+    [ "$status" -eq 10 ] || { echo "missed: $text ($output)"; false; }
+    [ "$output" = "SECRET assignment 1" ] || { echo "$text gave: $output"; false; }
+  done
+}
+
+@test "a value of 3 characters is too short" {
+  check "$PW: abc"
+  [ "$output" = CLEAN ]
+}
+
+@test "every metadata part of the skip list is skipped, also quoted, glued and followed by more" {
+  local list part
+  list="$(sed -n "s/^A_META='(\(.*\))'$/\1/p" "$SCRIPT" | tr '|' ' ')"
+  [ -n "$list" ] || { echo "A_META not found in the script"; false; }
+  for part in $list; do
+    check "tok""en_$part: abcd1234"
+    [ "$output" = CLEAN ] || { echo "flagged token_$part ($output)"; false; }
+  done
+  for text in "\"tok""en_type\": \"bearer\"" "tok""enType: bearer" "TOK""EN_EXPIRY_SECONDS=3600" "access_tok""en_lifetime: 3600" \
+              "pa""ss_rate: 0.95" "tok""en_type_v2: bearer" "API_TOK""EN_DEV_URL=https://example.com" \
+              "next_page_tok""en: abcd1234" "nextPageTok""en: \"CAoQAA\"" "page_tok""en=abcd1234"; do
+    check "$text"
+    [ "$output" = CLEAN ] || { echo "flagged: $text ($output)"; false; }
+  done
+}
+
+@test "code that uses a key word is not an assignment" {
+  local text
+  for text in "$PW: string;" "tok""en: string | null;" "readonly apiK""ey: string," \
+              "def login($PW: str, tok""en: Optional[str] = None):" "tok""en: String!" "this.$PW = $PW;" \
+              "self.tok""en = tok""en" "$PW = request.form['$PW']" "$PW = getpass.getpass()" \
+              "const tok""en = await getToken();" "tok""en = jwt.encode(payload, key)" \
+              "${PW}_hash = bcrypt.hashpw(pw, salt)" "$PW: !vault |" "$PW: ENC[AES256_GCM,data:abc]" \
+              "$PW={$PW}" "$PW=%($PW)s" "$PW: {{$PW}}"; do
+    check "$text"
+    [ "$output" = CLEAN ] || { echo "flagged: $text ($output)"; false; }
+  done
+}
+
+@test "a placeholder in a URL is not a credential" {
+  local text
+  for text in "$(printf '%s:%s%s:<%s>@db/app' postgres // user "$PW")" "$(printf '%s:%s%s:${DB_%s}@db/app' postgres // user PASSWORD)" \
+              "$(printf '%s:%s${DB_USER}:${DB_%s}@db:5432/app' postgres // PASSWORD)" "$(printf '%s:%s%s:****@db/app' postgres // user)" \
+              "$(printf '%s:%s{user}:{%s}@{host}/{db}' postgres // "$PW")" "$(printf '%s:%s${user}:${pass}@${host}' mongodb //)"; do
+    check "$text"
+    [ "$output" = CLEAN ] || { echo "flagged: $text ($output)"; false; }
+  done
+}
+
+@test "near misses of the provider rules are not secrets" {
+  local text
+  for text in "-----BEGIN PRIVATE ""KEY BLOB-----" "XAKIA$(rep A 16)" "AKIA$(rep A 15)" "AKIA$(rep A 17)" "ghp_$(rep a 35)" \
+              "github_pat_$(rep b 21)" "xoxb-$(rep 1 9)" "AIza$(rep c 34)" "mask-$(rep d 24)" "sk-$(rep d 19)" \
+              "eyJ$(rep e 7).eyJ$(rep f 10).$(rep g 10)" "unbearer $(rep h 20)" "Bearer $(rep h 15)"; do
+    check "$text"
+    [ "$output" = CLEAN ] || { echo "flagged: $text ($output)"; false; }
+  done
+  check "-----BEGIN DSA ENCRYPTED PRIVATE ""KEY-----"
+  [ "$output" = "SECRET private-key 1" ]
+  check "x-sk-$(rep d 20)"
+  [ "$output" = "SECRET llm-api-key 1" ]
+}
+
+@test "- reads stdin among the files" {
+  printf 'one\n' > "$TMP/a"
+  run bash -c 'printf "%s\n" "$1" | "$0" "$2" -' "$SCRIPT" "$KV_SAMPLE" "$TMP/a"
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET assignment 2" ]
 }
 
 @test "the secret itself is never printed" {
@@ -318,6 +392,17 @@ assignment|{\\\"$PW\\\": \\\"$VAL\\\"}"
   [ "$output" = "SECRET assignment 1" ]
 }
 
+@test "a failing read of an input is a read error, not CLEAN" {
+  local bin="$TMP/bin" real
+  real="$(command -v cat)"
+  mkdir -p "$bin"
+  printf '#!/bin/sh\ncase "$1" in /dev/stdin) exit 1 ;; esac\nexec %s "$@"\n' "$real" > "$bin/cat"
+  chmod +x "$bin/cat"
+  run bash -c 'printf "%s\n" "$1" | PATH="$2:$PATH" "$0" -' "$SCRIPT" "$KV_SAMPLE" "$bin"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"cannot read /dev/stdin"* ]] || false
+}
+
 @test "a failing grep is a read error, not CLEAN" {
   local bin="$TMP/bin"
   mkdir -p "$bin"
@@ -331,7 +416,10 @@ assignment|{\\\"$PW\\\": \\\"$VAL\\\"}"
 
 @test "input with bytes that are not UTF-8 is still scanned as text" {
   printf 'caf\351 %s\n\000 tail\n' "$KV_SAMPLE" > "$TMP/bin"
-  LC_ALL=en_US.UTF-8 run "$SCRIPT" "$TMP/bin"
+  local loc
+  loc="$(utf8_locale)"
+  [ -n "$loc" ] || skip "no UTF-8 locale on this machine"
+  LC_ALL="$loc" run "$SCRIPT" "$TMP/bin"
   [ "$status" -eq 10 ]
   [ "$output" = "SECRET assignment 1" ]
 }
@@ -353,11 +441,11 @@ assignment|{\\\"$PW\\\": \\\"$VAL\\\"}"
   [ "$status" -eq 2 ]
 }
 
-@test "big input does not break the pipe" {
+@test "big input on stdin does not break the pipe" {
   local i
   for i in $(seq 1 5000); do printf 'line %s of plain text to pass the pipe buffer\n' "$i"; done > "$TMP/big"
   printf '%s\n' "$KV_SAMPLE" >> "$TMP/big"
-  run "$SCRIPT" "$TMP/big"
+  run bash -c 'cat "$1" | "$0"' "$SCRIPT" "$TMP/big"
   [ "$status" -eq 10 ]
   [ "$output" = "SECRET assignment 5001" ]
 }

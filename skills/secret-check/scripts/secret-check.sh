@@ -2,15 +2,16 @@
 # Check a text for secrets before it leaves this machine (a message, a comment, a PR body).
 # Reads stdin, or the files given. Never prints the secret itself, only the rule and the line number.
 #
-# Usage: secret-check.sh [--ipv4] [--] [<file>...]   (a file may also be <(cmd) or /dev/stdin)
+# Usage: secret-check.sh [--ipv4] [--] [<file>...]
+#   <file> may also be <(cmd), /dev/stdin or -, for stdin. A name that starts with "-" goes after --.
 #   --ipv4   also flag IPv4 addresses (for text that people outside this network read)
 #
 # Stdout (machine readable), first word is the status:
 #   CLEAN                     nothing found
 #   SECRET <rule> <line>      one line per finding, <line> counts from 1 over all the input (exit 10)
 # Rules: private-key, aws-key, github-token, slack-token, google-api-key, llm-api-key, jwt,
-#   bearer-token, url-credentials, assignment (password=, DB_PASSWORD=, "token": ..., authToken:,
-#   SECRET_KEY =, password :=, pin=1234), ipv4.
+#   bearer-token, url-credentials, assignment (password=, DB_PASSWORD=, "token": "...", authToken:,
+#   SECRET_KEY =, password := "...", pin=1234), ipv4.
 # Matching does not depend on the locale: grep runs with LC_ALL=C, on the input as bytes.
 # Exit codes: 0 clean, 2 invalid usage, 3 the input could not be read, 10 secret found.
 set -euo pipefail
@@ -22,38 +23,55 @@ die() { echo "error: $*" >&2; exit "$EXIT_USAGE"; }
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
 # One rule per line: <name> <i|-> <extended regex>. "i" makes the match case-insensitive.
-# assignment: a key word, maybe with suffixes (SECRET_KEY_BASE, DB_PASSWORD_PROD, API_TOKEN_DEV),
-# then an operator (: = ?= +=, or := => before a quoted value, so `token := lexer.Next()` and
-# `token => token.id` are code) and a value of 4+ characters; quotes, also escaped (\"), may wrap
-# the key and the value; a value ends at a space, a quote, "&", ";" or ",", so each pair of a query
-# string or a connection string is checked on its own. A value that starts with "<" or "$" is a placeholder or a variable
-# (<token>, $API_KEY, ${DB_PASSWORD}), not a secret. Each match then goes through
-# ASSIGNMENT_SKIP_KEY and ASSIGNMENT_SKIP_VALUE below. The long key words match glued to any prefix (DB_PASSWORD, PGPASSWORD,
-# clientSecret, authToken). "pin" needs a word start or a "_"/"-" prefix (SIM_PIN), because glued
-# it ends common words (spin, topin). "pwd" with a value that starts with "/" or "~" is a path
-# (PWD=/home/me, OLDPWD=/tmp), not a password.
+# shellcheck disable=SC2016 # literal regexes: ${ and $ are characters here, never expanded
 RULES='private-key - -----BEGIN ([A-Z]+ )*PRIVATE KEY( BLOCK)?-----
 aws-key - (^|[^A-Z0-9])(AKIA|ASIA)[A-Z0-9]{16}([^A-Z0-9]|$)
 github-token - (gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})
-slack-token - (xox[abposre]|xapp)-[A-Za-z0-9-]{10,}
+slack-token - (xox[a-z]|xapp)-[A-Za-z0-9-]{10,}
 google-api-key - AIza[0-9A-Za-z_-]{35}
-llm-api-key - (^|[^A-Za-z0-9])sk-(ant-|proj-)?[A-Za-z0-9_-]{20,}
+llm-api-key - (^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}
 jwt - eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}
 bearer-token i (^|[^a-z])bearer[[:space:]]+[A-Za-z0-9._~+/-]{16,}
-url-credentials i [a-z][a-z0-9+.-]*://[^/:@[:space:]]*:[^/@[:space:]]+@
-assignment i ((password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|(^|[^a-z0-9])([a-z0-9]+[_-])*(pin|pass))([_-][a-z0-9]+)*(\\?["'\'']?[[:space:]]*([?+]?=|:)[[:space:]]*\\?["'\'']?|\\?["'\'']?[[:space:]]*(:=|=>)[[:space:]]*\\?["'\''])[^[:space:]"'\''=><$&;,][^[:space:]"'\''&;,]{3,}|pwd(\\?["'\'']?[[:space:]]*([?+]?=|:)[[:space:]]*\\?["'\'']?|\\?["'\'']?[[:space:]]*(:=|=>)[[:space:]]*\\?["'\''])[^/~[:space:]"'\''=><$&;,][^[:space:]"'\''&;,]{3,})'
+url-credentials i [a-z][a-z0-9+.-]*://[^/:@[:space:]]*:[^/@[:space:]<${%*][^/@[:space:]]*@'
 
-# A match of assignment is not a secret when its key (the match up to the first character that is
-# not a letter, a digit, "_" or "-") ends in a suffix that names metadata
-# (token_type, secret_name, password_policy, api_key_header; not _id: a Vault secret_id is a
-# credential), or when its whole value is a word
-# that is not a secret (true, required, redacted, ****). Both are checked in lowercase; the key skip
-# looks at the key only and the value skip at the whole value only, so values like Summer_min=2024
-# or abc-env:x are still secrets.
-ASSIGNMENT_SKIP_KEY='[_-](type|types|count|limit|name|names|ref|refs|header|policy|url|uri|file|path|dir|expiry|expires|expiration|ttl|timeout|length|len|size|prefix|suffix|format|mode|scope|scopes|endpoint|enabled|disabled|required|rotation|version|kind|label|field|param|algorithm|alg|hint|min|max|env|location|provider|source)$'
-ASSIGNMENT_SKIP_VALUE='^(true|false|null|none|nil|yes|no|on|off|required|optional|enabled|disabled|redacted|hidden|masked|changeme|x+|\*+|\.+)$'
+# assignment: a key word, maybe with suffixes, an operator and a value of 4 or more characters.
+# - Key words: the long ones match glued to any prefix (DB_PASSWORD, PGPASSWORD, clientSecret),
+#   and the match starts at the start of that name, so the skips below see the whole key;
+#   "pin" and "pass" need a word start or a "_" "." "-" prefix, because glued they end common
+#   words (spin, bypass); "pwd" with a value that starts with "/" or "~" is a path (PWD=/home/me).
+# - Suffixes: any after "_" "." or "-" (DB_PASSWORD_PROD, jwt.secret.key), or a glued one from a
+#   short list (secretKey, tokenValue, passwordHash).
+# - Operators: : = ?= +=, and := => only before a quoted value (token := lexer.Next() is code).
+# - Value: quotes, also escaped (\"), may wrap the key and the value. A value ends at a space, a
+#   quote, "&", ";" or ",", so each pair of a query or connection string is checked on its own. A
+#   value that starts with < $ { % or ! is a placeholder, a variable, a template or a YAML tag.
+A_Q='\\?["'"'"']?'
+A_QR='\\?["'"'"']'
+A_OPS='('"$A_Q"'[[:space:]]*([?+]?=|:)[[:space:]]*'"$A_Q"'|'"$A_Q"'[[:space:]]*(:=|=>)[[:space:]]*'"$A_QR"')'
+A_END='[:space:]"'"'"'&;,'
+A_VAL='[^'"$A_END"'=><$!{%]['"^$A_END"']{3,}'
+A_PWD_VAL='[^'"$A_END"'=><$!{%/~]['"^$A_END"']{3,}'
+A_SUFFIX='([_.-][a-z0-9]+|key|keys|value|hash|salt|base|prod|dev|test)*'
+A_WORDS='([a-z0-9_.-]*(password|passwd|passphrase|secret|token|private[_.-]?key|api[_.-]?key|access[_.-]?key)|(^|[^a-z0-9])([a-z0-9]+[_.-])*(pin|pass))'
+RULES="$RULES
+assignment i ($A_WORDS$A_SUFFIX$A_OPS$A_VAL|pwd$A_SUFFIX$A_OPS$A_PWD_VAL)"
 
-# The last octet may be followed by a full stop that ends a sentence, not by one that starts a fifth part.
+# A match of assignment is not a secret when, in lowercase:
+# - its key (the leading name, up to the first character that is not a letter, a digit, "_" "."
+#   or "-") ends in a part that names metadata, maybe followed by more parts (token_type,
+#   secret_name, api_key_header, tokenType, TOKEN_EXPIRY_SECONDS); not _id: a Vault secret_id is a
+#   credential. Or it is a pagination token (nextPageToken, page_token).
+# - its whole value is a word that is not a secret (true, required, redacted, string, ****), or
+#   the key or its last part (this.password = password, self.token = token), or, when not quoted, code: a call or an
+#   index (getpass.getpass(), request.form[, ENC[...]).
+# The key skips look at the key only and the value skips at the whole value only, so values like
+# Summer_min=2024 or abc-env:x are still secrets.
+A_META='(type|types|count|limit|name|names|ref|refs|header|policy|url|uri|file|path|dir|expiry|expires|expiration|lifetime|ttl|timeout|seconds|secs|ms|minutes|hours|days|rate|length|len|size|prefix|suffix|format|mode|scope|scopes|endpoint|enabled|disabled|required|rotation|version|kind|label|field|param|algorithm|alg|hint|min|max|env|location|provider|source)'
+ASSIGNMENT_SKIP_KEY='((password|passwd|passphrase|secret|token|key|pass|pin|pwd)[_.-]?'"$A_META"'([_.-][a-z0-9]+)*|[_.-]'"$A_META"')$|(next|prev|previous|page|continuation|cursor|sync|resume)[_.-]?(page[_.-]?)?token$'
+ASSIGNMENT_SKIP_VALUE='^(true|false|null|none|required|optional|enabled|disabled|redacted|hidden|masked|changeme|string|number|integer|float|double|bool|boolean|bytes|object|unknown|undefined|void|await|x+|\*+|\.+)$'
+
+# The last octet may be followed by a full stop that ends a sentence, not by one that starts a
+# fifth part.
 IPV4_RULE='ipv4 - (^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}([^0-9.]|\.([^0-9]|$)|$)'
 
 # Print "SECRET <rule> <line>" for each line of $2 (a file) that matches the rule $1.
@@ -81,12 +99,15 @@ check_rule() {
     hits="$(SKIP_KEY="$ASSIGNMENT_SKIP_KEY" SKIP_VALUE="$ASSIGNMENT_SKIP_VALUE" LC_ALL=C awk '
       { n = $0; sub(/:.*/, "", n); m = tolower(substr($0, length(n) + 2))
         sub(/^[^a-z0-9]+/, "", m)
-        # key: the leading name; v: what follows the operator, without quotes or a final , or ;
-        k = m; sub(/[^a-z0-9_-].*$/, "", k)
+        # k: the key; q: the value is quoted; v: the value, without a final \ ! or ?
+        k = m; sub(/[^a-z0-9_.-].*$/, "", k)
         v = substr(m, length(k) + 1)
+        q = v ~ /^[[:space:]]*\\?["\047]?[[:space:]]*([?+]?=|:=|=>|:)[[:space:]]*\\?["\047]/
         sub(/^[[:space:]]*\\?["\047]?[[:space:]]*([?+]?=|:=|=>|:)[[:space:]]*\\?["\047]?/, "", v)
-        sub(/\\?["\047]?[,;]?$/, "", v) }
-      k ~ ENVIRON["SKIP_KEY"] || v ~ ENVIRON["SKIP_VALUE"] { next }
+        sub(/\\$/, "", v); sub(/[!?]$/, "", v)
+        w = k; sub(/^.*[_.-]/, "", w) }
+      k ~ ENVIRON["SKIP_KEY"] || v ~ ENVIRON["SKIP_VALUE"] || v == k || v == w { next }
+      !q && v ~ /[(\[]/ { next }
       !seen[n]++ { print n }' <<<"$hits")"
     [ -n "$hits" ] || return 0
   fi
@@ -117,6 +138,7 @@ main() {
     fi
   else
     for f in "$@"; do
+      if [ "$f" = - ]; then continue; fi
       # A regular file, or anything else readable that is not a folder (<(cmd), /dev/stdin).
       if [ ! -e "$f" ] || [ -d "$f" ]; then die "not a file: $f"; fi
       if [ ! -r "$f" ]; then
@@ -124,18 +146,20 @@ main() {
         exit "$EXIT_ERROR"
       fi
     done
-    # Each file ends in a newline, so the last line of one never joins the first of the next.
-    # wc -l counts the newline in the last byte (0 or 1); $(tail -c 1) would drop a final NUL.
-    # Each input is copied once (a pipe can only be read once) to $one, whose last byte then says
-    # whether a newline is missing.
+    # Each input ends in a newline, so the last line of one never joins the first of the next. It
+    # is copied once (a pipe can only be read once) to $one, whose last byte then says whether a
+    # newline is missing: wc -l counts it (0 or 1); $(tail -c 1) would drop a final NUL.
     one="$(mktemp)"
     # shellcheck disable=SC2064 # expand now: both files are local and gone when the trap runs
     trap "rm -f '$input' '$one'" EXIT
     : > "$input"
     for f in "$@"; do
-      # A name that starts with "-" would be read as an option by cat.
-      case "$f" in -*) f="./$f" ;; esac
-      cat "$f" > "$one"
+      # "-" is stdin; another name that starts with "-" would be read as an option by cat.
+      case "$f" in -) f=/dev/stdin ;; -*) f="./$f" ;; esac
+      if ! cat "$f" > "$one"; then
+        echo "error: cannot read $f" >&2
+        exit "$EXIT_ERROR"
+      fi
       cat "$one" >> "$input"
       if [ -s "$one" ] && [ "$(tail -c 1 "$one" | wc -l | tr -d ' ')" -eq 0 ]; then echo >> "$input"; fi
     done
@@ -144,7 +168,6 @@ main() {
   # check_rule runs in a subshell: its exit on a read error only leaves that subshell. set -e would
   # stop on the failed assignment too; the explicit exit keeps its code (3) visible here.
   while IFS= read -r rule; do
-    [ -n "$rule" ] || continue
     part="$(check_rule "$rule" "$input")" || exit "$?"
     found="$found$part"$'\n'
   done <<<"$RULES"
