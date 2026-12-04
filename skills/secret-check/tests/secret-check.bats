@@ -9,7 +9,7 @@ SCRIPT="$SKILL_DIR/scripts/secret-check.sh"
 # Split so that no line of this file is a secret by itself.
 PW="pass""word"
 VAL="hunter""22"
-SECRET_KV="$PW=$VAL"
+KV_SAMPLE="$PW=$VAL"
 IP="192.168.1"".20"
 IP_END="10.0.0"".1"
 
@@ -43,14 +43,51 @@ llm-api-key|sk-ant-$(rep d 24)
 jwt|eyJ$(rep e 10).eyJ$(rep f 10).$(rep g 10)
 bearer-token|Authorization: Bearer $(rep h 20)
 url-credentials|$(printf '%s:%s%s:%s@%s' https // user pass example.com/repo)
-assignment|$SECRET_KV
+assignment|$KV_SAMPLE
 assignment|API_""KEY: abcd1234
 assignment|pi""n = 1234"
   while IFS='|' read -r rule text; do
     check "$text"
     [ "$status" -eq 10 ] || { echo "missed $rule: $text"; false; }
-    [[ "$output" == "SECRET $rule 1"* ]] || { echo "$rule gave: $output"; false; }
+    [ "$output" = "SECRET $rule 1" ] || { echo "$rule gave: $output"; false; }
   done <<<"$cases"
+}
+
+@test "rules find the other real-world shapes they claim to cover" {
+  local cases
+  cases="private-key|-----BEGIN PGP PRIVATE ""KEY BLOCK-----
+aws-key|key ASIA$(rep B 16) here
+github-token|gho_$(rep c 36)
+github-token|ghs_$(rep d 36)
+slack-token|xa""pp-1-A0123456789-0123456789012-abcdef
+url-credentials|$(printf '%s:%s:%s@%s' redis // "$VAL" localhost:6379/0)
+assignment|$PW := \"$VAL\"
+assignment|'$PW' => '$VAL',
+assignment|DB_$PW ?= $VAL
+assignment|DB_$PW += $VAL
+assignment|$PW=p\\\$ssw0rd!
+assignment|{\"$PW\": \"@$VAL\"}
+slack-token|xo""xe-1-abcdefghijkl
+assignment|SECR""ET_KEY = 'django-insecure-abcdef123456'
+assignment|SECR""ET_KEY_BASE=abcdef1234567890
+assignment|TOK""EN_VALUE: abcd1234
+assignment|${PW}_HASH=abcd1234
+assignment|secr""et_salt: abcd1234
+assignment|SECR""ET_ACCESS=abcd1234
+assignment|secr""et-private: abcd1234
+assignment|{\\\"$PW\\\": \\\"$VAL\\\"}"
+  while IFS='|' read -r rule text; do
+    check "$text"
+    [ "$status" -eq 10 ] || { echo "missed $rule: $text"; false; }
+    [ "$output" = "SECRET $rule 1" ] || { echo "$rule gave: $output for $text"; false; }
+  done <<<"$cases"
+}
+
+@test "a path in PWD or OLDPWD is not a password" {
+  check "PWD=/home/me/project"
+  [ "$output" = CLEAN ]
+  check "OLDPWD=/tmp and PWD=~/src"
+  [ "$output" = CLEAN ]
 }
 
 @test "assignment finds prefixed variables and quoted keys" {
@@ -63,28 +100,66 @@ assignment|pi""n = 1234"
   done
 }
 
-@test "assignment finds camelCase keys, and reports a line once" {
+@test "assignment finds keys glued to a prefix, in camelCase or in capitals" {
   local text
   for text in "{\"clientSecr""et\": \"s3cr3tvalue\"}" "const dbPass""word = \"$VAL\"" "authTok""en: abcd1234" \
-              "refreshTok""en=abcd1234" "db_Pass""word=$VAL"; do
+              "refreshTok""en=abcd1234" "db_Pass""word=$VAL" "PGPASS""WORD=$VAL" "DBPass""word=$VAL" \
+              "dbpass""word=$VAL" "MYSQLP""WD=$VAL" "SIM_PI""N=1234"; do
     check "$text"
     [ "$status" -eq 10 ] || { echo "missed: $text"; false; }
     [ "$output" = "SECRET assignment 1" ] || { echo "$text gave: $output"; false; }
   done
 }
 
-@test "a word that only ends like a key is not an assignment" {
+@test "a word that only ends or starts like a key is not an assignment" {
   check "spin = 1234 and topin=5678"
+  [ "$output" = CLEAN ]
+  check "secretary: Jane, tokens: 5, passwords: required"
   [ "$output" = CLEAN ]
 }
 
+@test "common code and config with key words in them is not an assignment" {
+  local text
+  for text in "ids.map(token => token.id)" "token := lexer.Next()" "token_type: bearer" "token_count: 4096" \
+              "token-limit: 1000" "secret-name: db-creds" "secret_ref: vault-path" \
+              "api_key_header: X-Api-Key" "${PW}_policy: strict"; do
+    check "$text"
+    [ "$output" = CLEAN ] || { echo "flagged: $text ($output)"; false; }
+  done
+}
+
+@test "a placeholder or a variable is not a secret, so the advice to write <token> works" {
+  local text
+  for text in "GITHUB_TOK""EN=<token>" "$PW: <$PW>" 'export API_KE''Y=$API_KEY' "$PW=\${DB_PASSWORD}"; do
+    check "$text"
+    [ "$output" = CLEAN ] || { echo "flagged: $text ($output)"; false; }
+  done
+}
+
+@test "a line with two keys is one finding" {
+  check "$KV_SAMPLE dbPass""word=$VAL"
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET assignment 1" ]
+}
+
+@test "the result does not depend on the locale" {
+  local text c u
+  text="$(printf '%s\nDB_PASS%s=%s\nbox %s\nAKIA%s\n' "$KV_SAMPLE" WORD "$VAL" "$IP" "$(rep A 16)")"
+  LC_ALL=C check "$text" --ipv4
+  c="$output"
+  LC_ALL=en_US.UTF-8 check "$text" --ipv4
+  u="$output"
+  [ "$c" = "$u" ] || { printf 'C:\n%s\nen_US:\n%s\n' "$c" "$u"; false; }
+  [ "$(printf '%s\n' "$c" | wc -l | tr -d ' ')" -eq 4 ]
+}
+
 @test "the secret itself is never printed" {
-  check "$SECRET_KV"
+  check "$KV_SAMPLE"
   [[ "$output" != *"$VAL"* ]] || false
 }
 
 @test "the line number counts over the whole input" {
-  check "$(printf 'one\ntwo\n%s' "$SECRET_KV")"
+  check "$(printf 'one\ntwo\n%s' "$KV_SAMPLE")"
   [ "$output" = "SECRET assignment 3" ]
 }
 
@@ -117,21 +192,95 @@ assignment|pi""n = 1234"
 
 @test "a file with no final newline does not join the next one" {
   printf 'end' > "$TMP/a"
-  printf '%s\n' "$SECRET_KV" > "$TMP/b"
+  printf '%s\n' "$KV_SAMPLE" > "$TMP/b"
   run "$SCRIPT" "$TMP/a" "$TMP/b"
   [ "$status" -eq 10 ]
   [ "$output" = "SECRET assignment 2" ]
 }
 
+@test "a file ending in a NUL byte does not join the next one" {
+  printf 'end\000' > "$TMP/a"
+  printf '%s\n' "$KV_SAMPLE" > "$TMP/b"
+  run "$SCRIPT" "$TMP/a" "$TMP/b"
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET assignment 2" ]
+}
+
+@test "an empty file in the middle does not shift the line numbers" {
+  printf 'one\n' > "$TMP/a"
+  : > "$TMP/empty"
+  printf '%s\n' "$KV_SAMPLE" > "$TMP/b"
+  run "$SCRIPT" "$TMP/a" "$TMP/empty" "$TMP/b"
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET assignment 2" ]
+}
+
+@test "piped inputs with no final newline do not join" {
+  run bash -c 'printf "ENDX" | "$0" /dev/stdin <(printf "%s\n" "$1")' "$SCRIPT" "AKIA$(rep A 16)"
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET aws-key 2" ]
+  printf 'x AKIA%s\n' "$(rep A 16)" > "$TMP/aws"
+  run bash -c '"$0" <(printf END) "$1"' "$SCRIPT" "$TMP/aws"
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET aws-key 2" ]
+}
+
+@test "input from a process substitution is read" {
+  run bash -c '"$0" <(printf "%s\n" "$1")' "$SCRIPT" "$KV_SAMPLE"
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET assignment 1" ]
+}
+
+@test "a folder on stdin or as an argument is an error, never CLEAN" {
+  run bash -c '"$0" < "$1"' "$SCRIPT" "$TMP"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"cannot read stdin"* ]] || false
+  run "$SCRIPT" "$TMP"
+  [ "$status" -eq 2 ]
+}
+
+@test "a grep that fails only on the ipv4 rule is a read error, not CLEAN" {
+  local bin="$TMP/bin" real
+  real="$(command -v grep)"
+  mkdir -p "$bin"
+  printf '#!/bin/sh\ncase "$*" in *"{1,3}"*) exit 2 ;; esac\nexec %s "$@"\n' "$real" > "$bin/grep"
+  chmod +x "$bin/grep"
+  PATH="$bin:$PATH" check "nothing to see" --ipv4
+  [ "$status" -eq 3 ]
+  PATH="$bin:$PATH" check "nothing to see"
+  [ "$output" = CLEAN ]
+}
+
+@test "-h prints the usage, and -- lets a file start with a dash" {
+  run "$SCRIPT" -h
+  [ "$status" -eq 0 ]
+  [[ "$output" == "Check a text for secrets"* ]] || false
+  printf '%s\n' "$KV_SAMPLE" > "$TMP/-dash"
+  run bash -c 'cd "$1" && "$0" -- -dash' "$SCRIPT" "$TMP"
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET assignment 1" ]
+}
+
+@test "a failing grep is a read error, not CLEAN" {
+  local bin="$TMP/bin"
+  mkdir -p "$bin"
+  printf '#!/bin/sh\nexit 2\n' > "$bin/grep"
+  chmod +x "$bin/grep"
+  PATH="$bin:$PATH" check "$KV_SAMPLE"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"grep failed (2)"* ]] || false
+  [[ "$output" != *CLEAN* ]] || false
+}
+
 @test "input with bytes that are not UTF-8 is still scanned as text" {
-  printf 'caf\351 %s\n\000 tail\n' "$SECRET_KV" > "$TMP/bin"
+  printf 'caf\351 %s\n\000 tail\n' "$KV_SAMPLE" > "$TMP/bin"
   LC_ALL=en_US.UTF-8 run "$SCRIPT" "$TMP/bin"
   [ "$status" -eq 10 ]
   [ "$output" = "SECRET assignment 1" ]
 }
 
 @test "an unreadable file is a read error" {
-  printf '%s\n' "$SECRET_KV" > "$TMP/locked"
+  printf '%s\n' "$KV_SAMPLE" > "$TMP/locked"
   chmod 000 "$TMP/locked"
   if [ -r "$TMP/locked" ]; then skip "running as a user who can read any file (root)"; fi
   run "$SCRIPT" "$TMP/locked"
@@ -150,7 +299,7 @@ assignment|pi""n = 1234"
 @test "big input does not break the pipe" {
   local i
   for i in $(seq 1 5000); do printf 'line %s of plain text to pass the pipe buffer\n' "$i"; done > "$TMP/big"
-  printf '%s\n' "$SECRET_KV" >> "$TMP/big"
+  printf '%s\n' "$KV_SAMPLE" >> "$TMP/big"
   run "$SCRIPT" "$TMP/big"
   [ "$status" -eq 10 ]
   [ "$output" = "SECRET assignment 5001" ]

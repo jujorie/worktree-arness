@@ -14,28 +14,28 @@ allowed-tools: Bash(skills/secret-check/scripts/secret-check.sh *)
 
 > Use this skill to check text before it is published. It never prints a secret, and it is a safety net, not a guarantee.
 
-Scans stdin, or the files given, line by line with a fixed set of rules (as text, even with bytes that are not UTF-8), and prints the rule and the line number of each finding. All the work is done by `scripts/secret-check.sh` (in this skill's folder). It reads nothing else and writes nothing.
+Scans stdin, or the files given, line by line with a fixed set of rules (as bytes, even when they are not UTF-8, and with the same result in every locale), and prints the rule and the line number of each finding. All the work is done by `scripts/secret-check.sh` (in this skill's folder). It reads nothing else and writes nothing.
 
 | Rule | Finds |
 |---|---|
-| `private-key` | `-----BEGIN … PRIVATE KEY-----` |
+| `private-key` | `-----BEGIN … PRIVATE KEY-----`, also PGP `PRIVATE KEY BLOCK` |
 | `aws-key` | AWS access key ids (`AKIA…`, `ASIA…`) |
 | `github-token` | `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` tokens and `github_pat_` |
-| `slack-token` | `xoxb-`, `xoxp-` and other Slack tokens |
+| `slack-token` | `xoxb-`, `xoxp-` and the other `xox?-` tokens, and app tokens `xapp-` |
 | `google-api-key` | `AIza…` keys |
 | `llm-api-key` | `sk-…`, `sk-ant-…`, `sk-proj-…` keys |
 | `jwt` | JSON web tokens (`eyJ….eyJ….…`) |
 | `bearer-token` | `Bearer <token>` |
-| `url-credentials` | `scheme://user:password@host` |
-| `assignment` | `password=`, `secret:`, `token=`, `api_key:`, `pin=` and similar, with a value of 4 or more characters, also with a prefix (`DB_PASSWORD=`, `GITHUB_TOKEN=`), in camelCase (`clientSecret:`, `dbPassword =`) or as a quoted key (`"password": "..."`) |
-| `ipv4` | IPv4 addresses, also at the end of a sentence, only with `--ipv4` (for text that people outside this network read) |
+| `url-credentials` | `scheme://user:password@host`, also with no user (`redis://:password@host`) |
+| `assignment` | A key word, an operator and a value of 4 or more characters, with or without quotes (also escaped, `\"`). Operators: `:`, `=`, `?=`, `+=`, and `:=`/`=>` only before a quoted value (`token := lexer.Next()` is code). The words: `password`, `passwd`, `secret`, `token`, `api_key`/`apikey`, `access_key`, also glued to a prefix (`DB_PASSWORD`, `PGPASSWORD`, `clientSecret`, `authToken`) or with the suffixes `_key`, `_base`, `_value`, `_hash`, `_salt`, `_access`, `_private` (`SECRET_KEY`, `SECRET_KEY_BASE`); `pin`, only as a word or after `_`/`-` (`SIM_PIN`); `pwd`, except for a path (`PWD=/home/me`). A value that starts with `<` or `$` is a placeholder or a variable (`<token>`, `$API_KEY`, `${DB_PASSWORD}`), not a secret |
+| `ipv4` | IPv4 addresses, also at the end of a sentence, only with `--ipv4` (for text that people outside this network read). A version with four parts (`1.2.3.4`) looks the same and is flagged; one with five (`1.2.3.4.5`) is not |
 
 ## Procedure
 
 1. Pass the text on stdin or as files, from the repo root:
    ```bash
    printf '%s\n' "<text>" | skills/secret-check/scripts/secret-check.sh [--ipv4]
-   skills/secret-check/scripts/secret-check.sh [--ipv4] <file>...
+   skills/secret-check/scripts/secret-check.sh [--ipv4] <file>...      # also <(cmd); -- before a name that starts with -
    ```
    Use `--ipv4` when the text goes to people outside this network: a public repo, a shared bus, a ticket.
 2. Read the first word of each stdout line:
@@ -44,11 +44,11 @@ Scans stdin, or the files given, line by line with a fixed set of rules (as text
 |---|---|---|
 | `CLEAN` | 0 | No rule matched. Go on. It is no proof that the text is safe: still read what you publish. |
 | `SECRET <rule> <line>` | 10 | One line per finding; `<line>` counts from 1 over all the input. Do not publish. Remove or replace the value on that line (for example `<token>`, or "the box" instead of its IP), and check again. If it is a false positive (a word like `pin: required` in prose), reword the line rather than skip the check. |
-| error on stderr | 2 | Invalid option or a file that does not exist. Show the message. |
-| error on stderr | 3 | The input could not be read (a file without read permission, a read error). Nothing was checked: do not publish, show the message. |
+| error on stderr | 2 | Invalid option, or an argument that does not exist or is a folder. Show the message. |
+| error on stderr | 3 | The input could not be read (a file without read permission, a folder on stdin, a read error). Nothing was checked: do not publish, show the message. |
 
 ## Rules
 
 - Never print, quote or log the value a finding points to, not even to explain it: name the rule and the line.
 - Never publish text with a `SECRET` finding, and never work around the check (splitting the value, encoding it, or skipping the check).
-- A `CLEAN` result does not make a text safe: the rules catch common shapes only.
+- A `CLEAN` result does not make a text safe: the rules catch common shapes only. Known gaps, kept on purpose to avoid flagging ordinary code: an unquoted value after `:=` or `=>` (`password := x`), and a value that starts with `$` even inside single quotes (`password='$x...'`).
