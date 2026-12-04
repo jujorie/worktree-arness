@@ -77,7 +77,7 @@ resolve_root() {
 # GitHub user or organization: letters, digits and single hyphens, 39 characters at most.
 validate_owner() {
   case "$1" in
-    ""|-*|*-|*--*|*[!A-Za-z0-9-]*) return 1 ;;
+    ""|-*|*-|*--*|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-]*) return 1 ;;
   esac
   [ "${#1}" -le 39 ]
 }
@@ -85,7 +85,7 @@ validate_owner() {
 # Repository name, also the folder in source/: letters, digits, . _ -, 100 characters at most.
 validate_name() {
   case "$1" in
-    ""|.|..|-*|*.git|*[!A-Za-z0-9._-]*) return 1 ;;
+    ""|.|..|-*|*.git|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]*) return 1 ;;
   esac
   [ "${#1}" -le 100 ]
 }

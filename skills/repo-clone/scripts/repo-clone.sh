@@ -50,7 +50,7 @@ derive_name() {
 # Safe single path component only; keeps the destination inside source/.
 validate_name() {
   case "$1" in
-    ""|.|..|-*|*[!A-Za-z0-9._-]*) return 1 ;;
+    ""|.|..|-*|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]*) return 1 ;;
   esac
 }
 

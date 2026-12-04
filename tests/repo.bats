@@ -13,6 +13,17 @@ skill_scripts() {
   while IFS= read -r d; do ls "$d"scripts/*.sh 2>/dev/null || true; done < <(shared_skill_dirs "$REPO_ROOT")
 }
 
+# A letter range in a negated bracket of a shell pattern (*[!a-z]*, *[!0-9a-f]*): before bash 5.0,
+# with a UTF-8 locale, the range follows the collation and also matches capitals and accented
+# letters (CODESTYLE.md, Pitfalls). Digits alone ([!0-9]) are safe. Regexes ([[ =~ ]], grep, sed,
+# awk) follow other rules and are not checked here.
+@test "no shell pattern in a shared script uses a letter range" {
+  local found
+  found="$({ skill_scripts; ls "$REPO_ROOT"/scripts/*.sh "$REPO_ROOT"/setup.sh "$REPO_ROOT"/providers/*/setup.sh; } \
+    | while IFS= read -r f; do grep -nHE '\[![^]]*[A-Za-z]-[A-Za-z]' "$f" | grep -vE '=~|grep |sed |awk ' || true; done)"
+  [ -z "$found" ] || { echo "list the characters one by one instead of a range:"; echo "$found"; false; }
+}
+
 # Bats files of the repo and of the shared skills (local skills are not checked).
 shared_bats_files() {
   local d
