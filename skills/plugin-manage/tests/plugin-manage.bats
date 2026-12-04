@@ -82,6 +82,21 @@ add_demo() { "$SCRIPT" apply add --commit "$(origin_head)" --adopted "${ADOPT:-0
 
 # --- apply add -------------------------------------------------------------------
 
+@test "apply add refuses a commit with capitals or accents, also in bash 3.2 with a UTF-8 locale" {
+  local loc sh sha
+  loc="$(locale -a 2>/dev/null | awk 'tolower($0) ~ /^en_us\.utf-?8$/ { print; exit }')"
+  [ -n "$loc" ] || skip "no en_US.UTF-8 locale on this machine"
+  for sha in "$(origin_head | tr 'a-f' 'A-F')" "$(origin_head | cut -c1-39)é"; do
+    for sh in bash /bin/bash; do
+      [ -x "$(command -v "$sh")" ] || continue
+      LC_ALL="$loc" run "$sh" "$SCRIPT" apply add --commit "$sha" --adopted 0 "$URL"
+      [ "$status" -eq 2 ] || { echo "$sh accepted $sha: $output"; false; }
+      [[ "$output" == *"invalid --commit"* ]] || { echo "$sh: $output"; false; }
+    done
+  done
+  [ ! -e "$SANDBOX/plugins/demo" ]
+}
+
 @test "apply add refuses to run without the full --commit from a plan" {
   run "$SCRIPT" apply add "$URL"
   [ "$status" -eq 2 ]
@@ -981,6 +996,20 @@ check_with() {
   run "$SCRIPT" check "$ORIGIN"
   [ "$status" -eq 4 ]
   [ "$output" = "INVALID agents/demo-helper.md lacks 'name: demo-helper'" ]
+}
+
+@test "check rejects a capital letter in a name as not lowercase, also in bash 3.2 with a UTF-8 locale" {
+  local loc sh
+  # en_US: C.UTF-8 sorts by code point and would not show the bug.
+  loc="$(locale -a 2>/dev/null | awk 'tolower($0) ~ /^en_us\.utf-?8$/ { print; exit }')"
+  [ -n "$loc" ] || skip "no en_US.UTF-8 locale on this machine"
+  write_conf; edit_conf 's/^skills=.*/skills=demo-Hello/'
+  for sh in bash /bin/bash; do
+    [ -x "$(command -v "$sh")" ] || continue
+    LC_ALL="$loc" run "$sh" "$SCRIPT" check "$ORIGIN"
+    [ "$status" -eq 4 ] || { echo "$sh: $output"; false; }
+    [ "$output" = "BAD_MANIFEST skills: names must be lowercase slugs" ] || { echo "$sh: $output"; false; }
+  done
 }
 
 @test "check rejects names with glob or path characters, and bad version, name or prefix" {

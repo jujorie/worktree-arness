@@ -67,7 +67,7 @@ validate_name() {
   while :; do
     part="${rest%%/*}"
     case "$part" in
-      ""|.|..|-*|*[!A-Za-z0-9._-]*) return 1 ;;
+      ""|.|..|-*|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]*) return 1 ;;
     esac
     [ "$part" = "$rest" ] && return 0
     rest="${rest#*/}"

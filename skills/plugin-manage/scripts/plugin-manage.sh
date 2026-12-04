@@ -187,14 +187,14 @@ validate_ref() {
 # the plugin's author crafts after the confirmation.
 validate_full_commit() {
   case "$1" in
-    *[!0-9a-f]*) return 1 ;;
+    *[!0123456789abcdef]*) return 1 ;;
   esac
   [ "${#1}" -eq 40 ]
 }
 
 validate_commit() {
   case "$1" in
-    ""|*[!0-9a-f]*) return 1 ;;
+    ""|*[!0123456789abcdef]*) return 1 ;;
   esac
   [ "${#1}" -ge 7 ] && [ "${#1}" -le 40 ]
 }
@@ -300,7 +300,9 @@ check_hook() {
 # carries the same name in its frontmatter (else the provider would load it under another name, or not).
 check_names() {
   local kind="$1" list="$2" dir="$3" n file
-  case "$list" in *[!a-z0-9\ -]*) fail "$EXIT_INVALID" "BAD_MANIFEST $kind: names must be lowercase slugs" ;; esac
+  # Characters one by one, here and in every guard of this file: before bash 5.0, with a UTF-8
+  # locale, [a-z] in a pattern also matches capitals and accented letters (CODESTYLE.md, Pitfalls).
+  case "$list" in *[!abcdefghijklmnopqrstuvwxyz0123456789\ -]*) fail "$EXIT_INVALID" "BAD_MANIFEST $kind: names must be lowercase slugs" ;; esac
   for n in $list; do
     is_slug "$n" || fail "$EXIT_INVALID" "BAD_MANIFEST $kind: invalid name $n"
     case "$n" in "$M_PREFIX"?*) ;; *) fail "$EXIT_INVALID" "BAD_MANIFEST $kind: $n lacks prefix $M_PREFIX" ;; esac
@@ -347,7 +349,7 @@ validate_plugin() {
     || fail "$EXIT_INVALID" "BAD_MANIFEST prefix: not a slug ending in -: $M_PREFIX"
   [ "${#M_DESC}" -le 200 ] || fail "$EXIT_INVALID" "BAD_MANIFEST description: longer than 200 characters"
   case "$M_DESC$M_INSTALL$M_UNINSTALL$(printf '%s' "$M_HOOKS" | tr '\n' ' ')" in *[[:cntrl:]]*) fail "$EXIT_INVALID" "BAD_MANIFEST control character in a value" ;; esac
-  case "$M_REQUIRES$M_PROVIDES" in *[!A-Za-z0-9._\ -]*) fail "$EXIT_INVALID" "BAD_MANIFEST requires, provides: invalid command name" ;; esac
+  case "$M_REQUIRES$M_PROVIDES" in *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._\ -]*) fail "$EXIT_INVALID" "BAD_MANIFEST requires, provides: invalid command name" ;; esac
   local c
   for c in $M_PROVIDES; do
     if is_runner "$c"; then fail "$EXIT_INVALID" "BAD_MANIFEST provides: $c runs arbitrary code"; fi
