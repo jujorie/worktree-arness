@@ -47,6 +47,7 @@ Each of these has broken a script here that looked fine.
 | A `case … esac` inside `$(…)`: bash 3.2 cannot parse it (`bash -n` does not notice). | Move the `case` into a function and call it. |
 | `"$name»"` or any non-ASCII character right after a variable: its bytes are taken as part of the name. | `"${name}»"`. |
 | `jq --args a b 'filter' file`: the positional arguments come after the filter, so `a` becomes the filter. | `--argjson ids "$(printf '%s\n' "$@" \| jq -R . \| jq -s .)"`. |
+| `IFS=$'\t' read -r a b c` on a row with an empty field: a tab is IFS white space, like a space, so consecutive tabs count as one separator and leading or trailing ones are dropped. The empty field disappears and the next ones shift left (`$'x\t\ty'` gives `b=y`, `c=`). Data with no empty field hides it. | Never write an empty field in a tab-separated row that `read` parses: write a placeholder such as `-`. Or parse it with `awk -F'\t'`, which keeps empty fields. |
 | `awk -v re='\('`: `-v` processes the backslashes away. | `RE='\(' awk '$0 ~ ENVIRON["RE"]'`. |
 | Alternation with backslash-pipe in a basic `sed` regex: BSD `sed` does not support it. | `sed -E` (extended regex), where alternation is a plain pipe inside a group. |
 | `sed 's/[áé]/x/'`: in the C locale a multibyte class matches single bytes. | One literal substitution per character (`s/á/a/g; s/é/e/g`). |
