@@ -80,7 +80,7 @@ validate_name() {
 # Any doubt (origin unreachable, no gh, gh fails, tip moved after the merge) is false. Args: repo_dir branch
 pr_merged() {
   local repo_dir="$1" branch="$2" tip rc=0 heads
-  git -C "$repo_dir" remote | grep -Fxq origin || return 1
+  grep -Fxq origin <<<"$(git -C "$repo_dir" remote)" || return 1
   command -v gh >/dev/null 2>&1 || return 1
   # Exit 2 = reachable and the ref is not there; 0 = still there; anything else = unknown.
   GIT_TERMINAL_PROMPT=0 git -C "$repo_dir" ls-remote --exit-code origin "refs/heads/$branch" >/dev/null 2>&1 || rc=$?
@@ -88,7 +88,7 @@ pr_merged() {
   tip="$(git -C "$repo_dir" rev-parse "$branch^{commit}")" || return 1
   heads="$(cd "$repo_dir" && GH_PROMPT_DISABLED=1 gh pr list --head "$branch" --state merged \
     --json headRefOid --jq '.[].headRefOid' 2>/dev/null)" || return 1
-  printf '%s\n' "$heads" | grep -Fxq "$tip"
+  grep -Fxq "$tip" <<<"$heads"
 }
 
 # True if origin holds every commit of <branch>: origin/<branch> contains its tip. Online the tip in origin is
@@ -231,7 +231,7 @@ repo_rows() {
 prefetch_bases() {
   local r b br err
   for r in "${SEL_REPOS[@]}"; do
-    git -C "$SOURCE_DIR/$r" remote | grep -Fxq origin || continue
+    grep -Fxq origin <<<"$(git -C "$SOURCE_DIR/$r" remote)" || continue
     # Bases of branch and detached worktrees. No recorded base makes git config exit 1; under pipefail that would abort.
     { { git -C "$SOURCE_DIR/$r" config --get-regexp '^(branch\..*\.arness-base|arness-worktree\..*\.base)$' 2>/dev/null || true; } | awk '{print $2}'
       if [ -n "$FALLBACK" ]; then printf '%s\n' "$FALLBACK"; fi
