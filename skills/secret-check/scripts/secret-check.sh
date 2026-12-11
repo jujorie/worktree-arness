@@ -121,7 +121,7 @@ check_denylist() {
   local list="$1" file="$2" hits rc=0
   hits="$(LC_ALL=C tr '\000' ' ' < "$file" | LIST="$list" LC_ALL=C awk '
     function norm(s,   i) {
-      for (i = 1; i <= nu; i++) gsub(U[i], " ", s)
+      for (i = 1; i <= nu; i++) if (index(s, U[i])) gsub(U[i], " ", s)
       s = tolower(s); gsub(/[[:space:]]+/, " ", s); return s
     }
     function word(c) { return c ~ /[a-z0-9_]/ || c > "\177" }
@@ -167,9 +167,10 @@ check_denylist() {
       if (alt["wn"] != "") re[++nre] = nw "(" alt["wn"] ")"
       if (alt["nw"] != "") re[++nre] = "(" alt["nw"] ")" nw
       if (alt["nn"] != "") re[++nre] = "(" alt["nn"] ")"
-      if (nre == 0) exit 0
     }
+    # With no phrase, awk still reads all its input: exiting early would kill tr with SIGPIPE.
     # The spaces around the line give a phrase at its start or end a non-word neighbour.
+    nre == 0 { next }
     { l = " " norm($0) " "
       for (i = 1; i <= nre; i++) if (l ~ re[i]) { print NR; next } }')" || rc=$?
   if [ "$rc" -ne 0 ]; then

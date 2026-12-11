@@ -704,6 +704,14 @@ SECRET denylist 2" ]
   [ $((SECONDS - start)) -lt 30 ] || { echo "took $((SECONDS - start)) s"; false; }
 }
 
+@test "denylist: a list with no phrase reads all the input, so a big one is CLEAN, not a broken pipe" {
+  printf '# only comments\n\n' > "$TMP/empty.txt"
+  awk 'BEGIN { for (i = 0; i < 20000; i++) print "plain line " i }' > "$TMP/big"
+  SECRET_CHECK_DENYLIST="$TMP/empty.txt" run "$SCRIPT" "$TMP/big"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$output" = CLEAN ]
+}
+
 @test "denylist: a line that two kinds of phrase match is reported once" {
   deny "acme" "c++" ".net"
   check "acme c++ .net"
