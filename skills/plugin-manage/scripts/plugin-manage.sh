@@ -1191,10 +1191,10 @@ cmd_update() {
   skipped="$(state_value "$name" skipped.skills)"
   while IFS= read -r rule; do
     case "$rule" in "Skill("*")") s="${rule#Skill(}"; if in_list "${s%)}" "$skipped"; then continue; fi ;; esac
-    if [ -n "$rule" ] && ! conf_value "$state" allow.claude | grep -qxF -- "$rule"; then echo "NEW_ALLOW claude $rule"; fi
+    if [ -n "$rule" ] && ! grep -qxF -- "$rule" <<<"$(conf_value "$state" allow.claude)"; then echo "NEW_ALLOW claude $rule"; fi
   done <<< "$(claude_rules)"
   while IFS= read -r rule; do
-    if [ -n "$rule" ] && ! conf_value "$state" allow.opencode | grep -qxF -- "$rule"; then echo "NEW_ALLOW opencode $rule"; fi
+    if [ -n "$rule" ] && ! grep -qxF -- "$rule" <<<"$(conf_value "$state" allow.opencode)"; then echo "NEW_ALLOW opencode $rule"; fi
   done <<< "$M_ALLOW_OPENCODE"
   print_update_restores "$name"
   fail "$EXIT_CONFIRM" "CONFIRM_UPDATE $name $UP_OLD $UP_TARGET $UP_REF $ADOPTED"

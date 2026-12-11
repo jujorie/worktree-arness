@@ -87,7 +87,7 @@ resolve_base() {
       fi ;;
   esac
   if git -C "$repo" rev-parse --verify --quiet "$b^{commit}" >/dev/null; then printf '%s\n' "$b"; return 0; fi
-  git -C "$repo" remote | grep -Fxq origin || return 1
+  grep -Fxq origin <<<"$(git -C "$repo" remote)" || return 1
   git check-ref-format "refs/heads/$b" 2>/dev/null || return 1
   if ! git -C "$repo" rev-parse --verify --quiet "refs/remotes/origin/$b^{commit}" >/dev/null; then
     GIT_TERMINAL_PROMPT=0 git -C "$repo" fetch --quiet origin "+refs/heads/$b:refs/remotes/origin/$b" >&2 || return 1
@@ -100,7 +100,7 @@ resolve_base() {
 behind_count() {
   local repo="$1" b="$2" rc=0
   [ "$b" != "HEAD" ] || return 0
-  git -C "$repo" remote | grep -Fxq origin || return 0
+  grep -Fxq origin <<<"$(git -C "$repo" remote)" || return 0
   git check-ref-format "refs/heads/$b" 2>/dev/null || return 0
   GIT_TERMINAL_PROMPT=0 git -C "$repo" ls-remote --exit-code --heads origin "refs/heads/$b" >/dev/null 2>&1 || rc=$?
   if [ "$rc" -eq 2 ]; then return 0; fi
@@ -212,7 +212,7 @@ main() {
     CREATED_DEST="$dest"
     # Track origin/<name>, not the base: when the base is origin/<x> git sets that as upstream, so pull/push would
     # target the base branch. This only writes config (nothing is pushed); the first `git push` creates the branch.
-    if git -C "$repo" remote | grep -Fxq origin; then
+    if grep -Fxq origin <<<"$(git -C "$repo" remote)"; then
       git_config "$repo" "branch.$name.remote" origin
       git_config "$repo" "branch.$name.merge" "refs/heads/$name"
     fi
