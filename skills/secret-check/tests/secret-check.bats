@@ -626,6 +626,24 @@ SECRET denylist 2" ]
   [ "$status" -eq 10 ]
 }
 
+@test "denylist: ASCII and Unicode quotes and dashes are the same phrase" {
+  printf '%s\n' "O'Brien" 'Jean-Luc' 'Ann`s' 'Big "Co"' > "$TMP/q.txt"
+  printf 'Mc\342\200\231Kay\nAl\342\200\224Bo\n' >> "$TMP/q.txt"
+  local t
+  for t in 'O\342\200\231Brien' 'o\342\200\230brien' "O'Brien" 'O brien' 'Jean\342\200\220Luc' 'Jean\342\200\223Luc' \
+           'jean-luc' 'jean luc' "ann's" 'Ann\342\200\231s' 'big \342\200\234co\342\200\235' "big 'co'" "big co" \
+           "McKay's McKay Mc'Kay" 'Al-Bo' 'al bo'; do
+    printf "$t\n" > "$TMP/u"
+    SECRET_CHECK_DENYLIST="$TMP/q.txt" run "$SCRIPT" "$TMP/u"
+    [ "$status" -eq 10 ] || { echo "missed: $t"; false; }
+  done
+  for t in "OBrien" "JeanLuc" "xjean-luc" "jean-lucx" "AlBo"; do
+    printf '%s\n' "$t" > "$TMP/u"
+    SECRET_CHECK_DENYLIST="$TMP/q.txt" run "$SCRIPT" "$TMP/u"
+    [ "$status" -eq 0 ] || { echo "false hit: $t"; false; }
+  done
+}
+
 @test "denylist: phrases with regex characters match literally, overlapping ones too" {
   deny ".net" "ab ab" 'a\b' "^x" "[y]" "c++" "acme" "éclair" "  Jane   Roe  "
   local cases

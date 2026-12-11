@@ -18,7 +18,8 @@
 #   config/.secret-check/denylist.txt of the arness root ($ARNESS_ROOT, or three folders up from
 #   this script); when that file does not exist there is no list. One phrase per line; empty lines
 #   and lines that start with # are skipped. Matched whole-word, ignoring the case of ASCII letters,
-#   runs of white space and common Unicode spaces, quotes and dashes. The phrase is never printed.
+#   runs of white space and common Unicode and ASCII spaces, quotes and dashes. The phrase is never
+#   printed.
 # Matching does not depend on the locale: grep and awk run with LC_ALL=C, on the input as bytes.
 # Exit codes: 0 clean, 2 invalid usage (also a $SECRET_CHECK_DENYLIST that names no file),
 #   3 the input or the denylist could not be read (a denylist that is not a readable regular
@@ -111,18 +112,19 @@ check_denylist_file() {
 
 # Print "SECRET denylist <line>" for each line of $2 (a file) with a phrase of the denylist $1.
 # Both are normalized first: common Unicode spaces, quotes, dashes and the BOM become a space
-# (UTF-8 bytes, listed in U), ASCII letters go to lowercase, and runs of white space become one
-# space. A phrase matches whole-word: when it starts (ends) with a letter, a digit or "_", the
-# character before (after) it must be an ASCII character that is none of them. Other non-ASCII
-# bytes count as letters, so "Mart" never matches inside "Martínez". The phrases go into four
-# regexes, by the kind of their two edges, so each line costs four matches however long it is.
+# (UTF-8 bytes, listed in U), and so do their ASCII forms (' " ` -), so "O'Brien" and "O’Brien"
+# are the same phrase. ASCII letters go to lowercase, and runs of white space become one space.
+# A phrase matches whole-word: when it starts (ends) with a letter, a digit or "_", the character
+# before (after) it must be an ASCII character that is none of them. Other non-ASCII bytes count
+# as letters, so "Mart" never matches inside "Martínez". The phrases go into four regexes, by the
+# kind of their two edges, so each line costs four matches however long it is.
 # NUL bytes become spaces first, because some awks end a line at a NUL.
 check_denylist() {
   local list="$1" file="$2" hits rc=0
   hits="$(LC_ALL=C tr '\000' ' ' < "$file" | LIST="$list" LC_ALL=C awk '
     function norm(s,   i) {
       for (i = 1; i <= nu; i++) if (index(s, U[i])) gsub(U[i], " ", s)
-      s = tolower(s); gsub(/[[:space:]]+/, " ", s); return s
+      s = tolower(s); gsub(/[[:space:]\047"`-]+/, " ", s); return s
     }
     function word(c) { return c ~ /[a-z0-9_]/ || c > "\177" }
     # The phrase as a regex that matches it literally.

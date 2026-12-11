@@ -46,7 +46,7 @@ Acme
 ```
 
 - Matched whole-word: `Acme` finds `ACME's`, `ACME’s`, `(acme)` and `«acme»`, not `Acmecorp` or `myacme`. A phrase that starts or ends with something other than a letter, a digit or `_` (`.net`, `c++`) has no word edge there.
-- Common Unicode spaces, quotes, dashes and the BOM count as a space (no-break and thin spaces, `‘’“”«»`, `–—`, `…`; the list is `U` in the script). Every other non-ASCII byte counts as a letter, so `Mart` does not find `Martínez`.
+- Common Unicode spaces, quotes, dashes and the BOM count as a space (no-break and thin spaces, `‘’“”«»`, `–—`, `…`; the list is `U` in the script), and so do their ASCII forms `'`, `"`, `` ` `` and `-`: the phrase `O'Brien` finds `O’Brien` and `O Brien`, and `Jean-Luc` finds `Jean–Luc` and `Jean Luc`. Every other non-ASCII byte counts as a letter, so `Mart` does not find `Martínez`.
 - Case is ignored for ASCII letters only: list each form with other letters (`José` and `JOSÉ`).
 - Runs of white space count as one space, in the list and in the text; a phrase split across two lines is not found.
 - The list itself is private: never publish it, copy it into committed files or print a phrase it finds.
@@ -78,5 +78,5 @@ Acme
 - A `CLEAN` result does not make a text safe: the rules catch common shapes only. Known gaps:
   - kept on purpose, to avoid flagging ordinary code and config: an unquoted value after `:=` or `=>` (`password := x`); a value that starts with `$`, `{` or `%`, even inside single quotes; an unquoted value with `(` or `[`; a key with a metadata part, or a pagination token;
   - a quoted value whose first word has fewer than 4 characters (`passphrase: "the quick brown fox"`);
-  - a denylist phrase in another form than the one listed: other case of a non-ASCII letter, a decomposed accent (`e` plus a combining mark), a synonym, a nickname, split across lines or by a character that is not white space (`Jane_Roe`, `Jane-Roe`), or next to non-ASCII punctuation not in the script's `U` list;
+  - a denylist phrase in another form than the one listed: other case of a non-ASCII letter, a decomposed accent (`e` plus a combining mark), a synonym, a nickname, split across lines or by a character that is not white space, a quote or a dash (`Jane_Roe`, `Jane.Roe`), or next to non-ASCII punctuation not in the script's `U` list;
   - shapes no rule looks for: a secret with no operator (`--password x`, `mysql -px`, `requirepass x`, `.netrc`, `define('DB_PASSWORD', 'x')`, XML elements and attributes), a value on the line after its key (a YAML block, `password: |`), `Authorization: Basic <base64>` or `Token <x>`, a base64 `"auth"` of a Docker `config.json`, IPv4 inside a host name (`ip-10-0-0-1`), and provider tokens not in the table.
