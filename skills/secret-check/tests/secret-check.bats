@@ -13,7 +13,12 @@ KV_SAMPLE="$PW=$VAL"
 IP="192.168.1"".20"
 IP_END="10.0.0"".1"
 
-setup() { TMP="$(mktemp -d)"; }
+# Each test gets an arness root with no denylist, so this machine's own list never changes a result.
+setup() {
+  TMP="$(mktemp -d)"
+  export ARNESS_ROOT="$TMP/root"
+  unset SECRET_CHECK_DENYLIST
+}
 teardown() { rm -rf "$TMP"; }
 
 # check <text> [options]: run the script with <text> on stdin.
@@ -24,6 +29,12 @@ check() {
 }
 
 rep() { printf "%${2}s" "" | tr ' ' "$1"; }
+
+# deny <line>...: write the denylist of the test root.
+deny() {
+  mkdir -p "$ARNESS_ROOT/config/.secret-check"
+  printf '%s\n' "$@" > "$ARNESS_ROOT/config/.secret-check/denylist.txt"
+}
 
 # A UTF-8 locale this machine has (en_US.UTF-8 or C.UTF-8), or empty.
 utf8_locale() {
@@ -448,6 +459,266 @@ assignment|{\\\"$PW\\\": \\\"$VAL\\\"}"
   run bash -c 'cat "$1" | "$0"' "$SCRIPT" "$TMP/big"
   [ "$status" -eq 10 ]
   [ "$output" = "SECRET assignment 5001" ]
+}
+
+@test "denylist: no file, no rule" {
+  check "Acme Corp signed with Jane Roe"
+  [ "$status" -eq 0 ]
+  [ "$output" = CLEAN ]
+}
+
+@test "denylist: a phrase of the root's list is found, and never printed" {
+  deny "Jane Roe" "acme"
+  check "hello
+signed by Jane Roe
+plain line
+the ACME team"
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET denylist 2
+SECRET denylist 4" ]
+  [[ "$output" != *Jane* ]] || false
+  [[ "$output" != *ACME* ]] || false
+}
+
+@test "denylist: SECRET_CHECK_DENYLIST wins over the root's list" {
+  deny "acme"
+  printf 'globex\n' > "$TMP/mine.txt"
+  SECRET_CHECK_DENYLIST="$TMP/mine.txt" check "acme and globex"
+  [ "$status" -eq 10 ]
+  SECRET_CHECK_DENYLIST="$TMP/mine.txt" check "only acme"
+  [ "$status" -eq 0 ]
+  [ "$output" = CLEAN ]
+}
+
+@test "denylist: a SECRET_CHECK_DENYLIST that names no file is a usage error, checked before reading" {
+  SECRET_CHECK_DENYLIST="$TMP/none.txt" run "$SCRIPT" "$TMP/also-none"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"SECRET_CHECK_DENYLIST names no file"* ]] || false
+  [[ "$output" != *SECRET\ denylist* ]] || false
+}
+
+@test "denylist: a folder or an unreadable file is a read error, nothing checked" {
+  mkdir -p "$ARNESS_ROOT/config/.secret-check/denylist.txt"
+  check "anything"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"cannot read the denylist"* ]] || false
+  rmdir "$ARNESS_ROOT/config/.secret-check/denylist.txt"
+  deny "acme"
+  chmod 000 "$ARNESS_ROOT/config/.secret-check/denylist.txt"
+  if [ -r "$ARNESS_ROOT/config/.secret-check/denylist.txt" ]; then skip "running as root"; fi
+  check "acme"
+  chmod 600 "$ARNESS_ROOT/config/.secret-check/denylist.txt"
+  [ "$status" -eq 3 ]
+  [ "${lines[0]}" != CLEAN ]
+}
+
+@test "denylist: whole words only, with phrase edges that are not word characters" {
+  deny "acme" "Mart" "a.b" "c++" "x_y"
+  local cases
+  cases="10|acme.
+10|(acme)
+10|ACME's
+0|acmecorp
+0|myacme
+0|acme_corp
+0|Martínez
+0|Martí
+10|Mart-x
+0|axb
+10|a.b
+10|use c++ now
+10|c++11
+0|x_yz
+10|x_y"
+  while IFS='|' read -r want text; do
+    check "$text"
+    [ "$status" -eq "$want" ] || { echo "want $want for: $text, got $status $output"; false; }
+  done <<<"$cases"
+}
+
+@test "denylist: case of ASCII letters and runs of white space do not matter" {
+  deny "  jane   ROE  " "José"
+  check "JANE	 roe"
+  [ "$status" -eq 10 ]
+  check "jane
+roe"
+  [ "$status" -eq 0 ]
+  check "josé"
+  [ "$status" -eq 10 ]
+}
+
+@test "denylist: comments, empty lines and CRLF line ends of the list" {
+  printf '# a comment with acme\r\n\r\n   \r\nglobex\r\n' > "$TMP/crlf.txt"
+  SECRET_CHECK_DENYLIST="$TMP/crlf.txt" check "# a comment with acme"
+  [ "$status" -eq 0 ]
+  SECRET_CHECK_DENYLIST="$TMP/crlf.txt" check "globex"
+  [ "$status" -eq 10 ]
+  printf '# only comments\n\n' > "$TMP/empty.txt"
+  SECRET_CHECK_DENYLIST="$TMP/empty.txt" check "globex"
+  [ "$status" -eq 0 ]
+  [ "$output" = CLEAN ]
+}
+
+@test "denylist: one line per finding over several files, after the other rules" {
+  deny "acme" "globex"
+  printf 'acme and globex\nplain\n' > "$TMP/one"
+  printf 'x\n%s globex\n' "$KV_SAMPLE" > "$TMP/two"
+  run "$SCRIPT" "$TMP/one" "$TMP/two"
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET assignment 4
+SECRET denylist 1
+SECRET denylist 4" ]
+}
+
+@test "denylist: with --ipv4 both rules report" {
+  deny "acme"
+  check "acme at $IP" --ipv4
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET ipv4 1
+SECRET denylist 1" ]
+}
+
+@test "denylist: a NUL byte or a non-UTF-8 byte does not hide a phrase" {
+  deny "acme"
+  printf 'x\000acme\ncaf\351 acme\n' > "$TMP/bin"
+  run "$SCRIPT" "$TMP/bin"
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET denylist 1
+SECRET denylist 2" ]
+}
+
+@test "denylist: the same result in a UTF-8 locale" {
+  local loc
+  loc="$(utf8_locale)"
+  [ -n "$loc" ] || skip "no UTF-8 locale on this machine"
+  deny "Mart" "acme"
+  printf 'Martínez\nACME\n' > "$TMP/u"
+  LC_ALL="$loc" run "$SCRIPT" "$TMP/u"
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET denylist 2" ]
+}
+
+@test "denylist: the root is found from the script's own path, also through a link" {
+  unset ARNESS_ROOT
+  local root="$TMP/arness"
+  mkdir -p "$root/skills/secret-check/scripts" "$root/config/.secret-check" "$root/.claude"
+  cp "$SCRIPT" "$root/skills/secret-check/scripts/"
+  ln -s ../skills "$root/.claude/skills"
+  printf 'acme\n' > "$root/config/.secret-check/denylist.txt"
+  run bash -c 'printf "acme\n" | "$0"' "$root/skills/secret-check/scripts/secret-check.sh"
+  [ "$status" -eq 10 ]
+  run bash -c 'printf "acme\n" | "$0"' "$root/.claude/skills/secret-check/scripts/secret-check.sh"
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET denylist 1" ]
+}
+
+@test "denylist: Unicode spaces, quotes, dashes and a BOM count as spaces" {
+  deny "acme" "Jane Roe"
+  local t
+  for t in 'ACME\342\200\231s' '\342\200\234acme\342\200\235' '\302\253acme\302\273' '\342\200\224acme' \
+           'Jane\302\240Roe' 'Jane\342\200\257Roe' '\357\273\277acme'; do
+    printf "$t\n" > "$TMP/u"
+    run "$SCRIPT" "$TMP/u"
+    [ "$status" -eq 10 ] || { echo "missed: $t"; false; }
+  done
+  printf '\357\273\277globex\nother\n' > "$TMP/bom.txt"
+  SECRET_CHECK_DENYLIST="$TMP/bom.txt" check "globex"
+  [ "$status" -eq 10 ]
+}
+
+@test "denylist: phrases with regex characters match literally, overlapping ones too" {
+  deny ".net" "ab ab" 'a\b' "^x" "[y]" "c++" "acme" "éclair" "  Jane   Roe  "
+  local cases
+  cases='10|asp.net
+0|aspxnet
+0|asp.netx
+0|xc++
+10|x [acme] y
+0|xéclair
+10|éclair
+10|(Jane Roe)
+10|xab ab ab
+10|x a\b y
+0|x ab y
+10|z ^x z
+10|q[y]q
+0|qyq'
+  while IFS='|' read -r want text; do
+    check "$text"
+    [ "$status" -eq "$want" ] || { echo "want $want for: $text, got $status $output"; false; }
+  done <<<"$cases"
+}
+
+@test "denylist: a broken link, a pipe or a device as the list is a read error" {
+  ln -s "$TMP/none" "$TMP/broken"
+  SECRET_CHECK_DENYLIST="$TMP/broken" check "x"
+  [ "$status" -eq 3 ]
+  mkdir -p "$ARNESS_ROOT/config/.secret-check"
+  ln -s "$TMP/none" "$ARNESS_ROOT/config/.secret-check/denylist.txt"
+  check "x"
+  [ "$status" -eq 3 ]
+  mkfifo "$TMP/fifo"
+  SECRET_CHECK_DENYLIST="$TMP/fifo" check "x"
+  [ "$status" -eq 3 ]
+  local dev=/dev/stdin
+  SECRET_CHECK_DENYLIST="$dev" check "x"
+  [ "$status" -eq 3 ]
+}
+
+@test "denylist: an empty SECRET_CHECK_DENYLIST uses the root's list, --no-denylist skips any" {
+  deny "acme"
+  SECRET_CHECK_DENYLIST="" check "acme"
+  [ "$status" -eq 10 ]
+  check "acme" --no-denylist
+  [ "$status" -eq 0 ]
+  [ "$output" = CLEAN ]
+  SECRET_CHECK_DENYLIST="$TMP/none.txt" check "acme" --no-denylist
+  [ "$status" -eq 0 ]
+  check "$KV_SAMPLE acme" --no-denylist
+  [ "$output" = "SECRET assignment 1" ]
+}
+
+@test "denylist: a relative list path and CDPATH do not lose the list" {
+  unset ARNESS_ROOT
+  local root="$TMP/arness"
+  mkdir -p "$root/skills/secret-check/scripts" "$root/config/.secret-check"
+  cp "$SCRIPT" "$root/skills/secret-check/scripts/"
+  printf 'acme\n' > "$root/config/.secret-check/denylist.txt"
+  run bash -c 'cd "$0" && printf "acme\n" | CDPATH=.:/tmp bash skills/secret-check/scripts/secret-check.sh' "$root"
+  [ "$status" -eq 10 ]
+  printf 'globex\n' > "$TMP/-"
+  run bash -c 'cd "$0" && printf "globex\n" | SECRET_CHECK_DENYLIST="$2" "$1"' "$TMP" "$SCRIPT" -
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET denylist 1" ]
+}
+
+@test "denylist: a long line and a long list stay fast" {
+  local start=$SECONDS
+  awk 'BEGIN { for (i = 0; i < 20000; i++) printf "acmex "; print "acme" }' > "$TMP/long"
+  awk 'BEGIN { for (i = 0; i < 300; i++) print "name" i " surname" i; print "acme" }' > "$TMP/many.txt"
+  SECRET_CHECK_DENYLIST="$TMP/many.txt" run "$SCRIPT" "$TMP/long"
+  [ "$status" -eq 10 ]
+  awk 'BEGIN { for (i = 0; i < 3000; i++) print "plain line " i; print "x name299 surname299" }' > "$TMP/txt"
+  SECRET_CHECK_DENYLIST="$TMP/many.txt" run "$SCRIPT" "$TMP/txt"
+  [ "$output" = "SECRET denylist 3001" ]
+  [ $((SECONDS - start)) -lt 30 ] || { echo "took $((SECONDS - start)) s"; false; }
+}
+
+@test "denylist: a line that two kinds of phrase match is reported once" {
+  deny "acme" "c++" ".net"
+  check "acme c++ .net"
+  [ "$status" -eq 10 ]
+  [ "$output" = "SECRET denylist 1" ]
+}
+
+@test "denylist: awk failing is a read error, never CLEAN" {
+  deny "acme"
+  mkdir -p "$TMP/bin"
+  printf '#!/bin/sh\nexit 2\n' > "$TMP/bin/awk"
+  chmod +x "$TMP/bin/awk"
+  PATH="$TMP/bin:$PATH" check "plain text"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"could not be read"* ]] || false
 }
 
 @test "this test file holds no secret of its own" {
